@@ -1,0 +1,45 @@
+package ui
+
+import (
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/biohedge/proxychecker/internal/node"
+	"github.com/biohedge/proxychecker/internal/runner"
+	"github.com/stretchr/testify/assert"
+)
+
+func TestRenderPlainTable(t *testing.T) {
+	t.Parallel()
+
+	results := []runner.Result{
+		{Node: node.Node{Name: "de-fast-01"}, Status: runner.StatusAlive, Latency: 42 * 1000000, SpeedMbps: 87.34},
+		{Node: node.Node{Name: "us-west-2"}, Status: runner.StatusAlive, Latency: 118 * 1000000, SpeedMbps: 31.9},
+		{Node: node.Node{Name: "old-broken"}, Status: runner.StatusDead, Err: "connection refused"},
+		{Node: node.Node{Name: "mystery"}, Status: runner.StatusUnsupported, Err: "unsupported protocol: amnezia"},
+	}
+
+	var sb strings.Builder
+	RenderPlain(&sb, results)
+
+	expected := strings.Join([]string{
+		"SERVER PING SPEED STATUS",
+		"de-fast-01 42ms 87.3 Mbps ALIVE",
+		"us-west-2 118ms 31.9 Mbps ALIVE",
+		"old-broken - - DEAD (connection refused)",
+		"mystery - - UNSUPPORTED (unsupported protocol: amnezia)",
+	}, "\n")
+	got := normalize(sb.String())
+	assert.Equal(t, expected, got)
+}
+
+func normalize(s string) string {
+	lines := strings.Split(strings.TrimSpace(s), "\n")
+	for i, l := range lines {
+		lines[i] = spaceRe.ReplaceAllString(l, " ")
+	}
+	return strings.Join(lines, "\n")
+}
+
+var spaceRe = regexp.MustCompile(`\s+`)
