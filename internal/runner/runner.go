@@ -193,8 +193,11 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 func measureSpeed(download downloadFunc, addr string, opts Options) (int64, time.Duration, error) {
 	url := fmt.Sprintf("%s%d", DefaultSpeedURL, opts.SpeedBytes)
 	n, elapsed, err := download(addr, url, opts.SpeedBytes)
-	if err != nil {
+	if err != nil && n == 0 {
 		n, elapsed, err = download(addr, opts.SpeedFallbackURL, opts.SpeedBytes)
+	}
+	if n > 0 {
+		err = nil
 	}
 	return n, elapsed, err
 }
@@ -254,13 +257,14 @@ func probeThroughSOCKS(timeout time.Duration) probeFunc {
 
 func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
 	return func(proxyAddr, url string, maxBytes int64) (int64, time.Duration, error) {
-		client, cleanup, err := socksClient(proxyAddr, timeout)
+		budget := timeout + time.Duration(maxBytes/(1<<20))*time.Second
+		client, cleanup, err := socksClientBudget(proxyAddr, timeout, budget)
 		if err != nil {
 			return 0, 0, err
 		}
 		defer cleanup()
 
-		ctx, cancel := context.WithTimeout(context.Background(), timeout)
+		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
@@ -277,6 +281,9 @@ func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
 		start := time.Now()
 		n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxBytes))
 		elapsed := time.Since(start)
+		if n > 0 {
+			return n, elapsed, nil
+		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			return n, elapsed, err
 		}
@@ -285,6 +292,10 @@ func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
 }
 
 func socksClient(proxyAddr string, timeout time.Duration) (*http.Client, func(), error) {
+	return socksClientBudget(proxyAddr, timeout, timeout)
+}
+
+func socksClientBudget(proxyAddr string, headerTimeout, total time.Duration) (*http.Client, func(), error) {
 	dialer, err := proxy.SOCKS5("tcp", proxyAddr, nil, proxy.Direct)
 	if err != nil {
 		return nil, nil, err
@@ -297,10 +308,10 @@ func socksClient(proxyAddr string, timeout time.Duration) (*http.Client, func(),
 		Transport: &http.Transport{
 			DialContext:           ctxDialer.DialContext,
 			DisableKeepAlives:     true,
-			TLSHandshakeTimeout:   timeout,
-			ResponseHeaderTimeout: timeout,
+			TLSHandshakeTimeout:   headerTimeout,
+			ResponseHeaderTimeout: headerTimeout,
 		},
-		Timeout: timeout,
+		Timeout: total,
 	}
 	return client, func() { client.CloseIdleConnections() }, nil
 }

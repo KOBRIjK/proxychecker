@@ -1,6 +1,7 @@
 package runner
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"sync"
@@ -171,6 +172,23 @@ func TestSpeedPhaseSerialOnlyAlive(t *testing.T) {
 	assert.Positive(t, results[1].SpeedMbps)
 	assert.Zero(t, results[0].SpeedMbps)
 	assert.Zero(t, results[3].SpeedMbps)
+}
+
+func TestSpeedPhasePartialDownloadCounts(t *testing.T) {
+	t.Parallel()
+
+	rs := []Result{{Node: mkNode("slow-but-alive"), Status: StatusAlive}}
+	var calls atomic.Int32
+	download := func(_ string, url string, maxBytes int64) (int64, time.Duration, error) {
+		calls.Add(1)
+		assert.Contains(t, url, "speed.cloudflare.com")
+		return maxBytes / 4, 2 * time.Second, context.DeadlineExceeded
+	}
+
+	speedPhaseWith(rs, Options{SpeedBytes: 1 << 20}, fakeFind(&fakeEngine{}), download)
+	assert.Equal(t, int32(1), calls.Load(), "no fallback retry when bytes were received")
+	assert.InDelta(t, 1.048, rs[0].SpeedMbps, 0.001)
+	assert.Empty(t, rs[0].Err)
 }
 
 func TestSpeedPhaseFallbackRetry(t *testing.T) {
