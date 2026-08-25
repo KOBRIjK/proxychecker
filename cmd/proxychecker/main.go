@@ -15,6 +15,8 @@ import (
 	"golang.org/x/term"
 )
 
+var version = "dev"
+
 func main() {
 	waveSize := flag.Int("wave-size", 25, "number of parallel availability checks")
 	speedMB := flag.Int("speed-mb", 15, "speed test download size, MiB")
@@ -24,11 +26,17 @@ func main() {
 	speedServer := flag.String("speed-server", "", "pin a specific speedtest server id")
 	speedURL := flag.String("speed-url", "", "direct URL to download from (implies the url provider)")
 	speedFallback := flag.String("speed-fallback-url", speed.OVHSecondaryURL, "secondary target used when the primary yields zero bytes")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Usage = func() {
-		fmt.Fprintln(os.Stderr, "usage: proxychecker [flags] <subscription-url | vless://link> ...\n\nflags:")
+		fmt.Fprintf(os.Stderr, "proxychecker %s\n\nusage: proxychecker [flags] <subscription-url | vless://link> ...\n\nflags:\n", version)
 		flag.PrintDefaults()
 	}
 	flag.Parse()
+
+	if *showVersion {
+		fmt.Println(version)
+		return
+	}
 
 	args := flag.Args()
 	if len(args) == 0 {
