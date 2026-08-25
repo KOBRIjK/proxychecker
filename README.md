@@ -42,10 +42,10 @@ proxychecker -speed-mb 100 -timeout 5s -wave-size 1 <sub-url>
 Typical output:
 
 ```
-SERVER                     TCP    PING     SPEED      STATUS
-🇫🇮 Finland@NextGenVPN      40ms   313ms    207.0 Mbps  ALIVE
-🇩🇪 Germany-2@NextGenVPN    81ms   225ms    140.3 Mbps  ALIVE
-old-broken                 -      -        -           DEAD (context deadline exceeded)
+SERVER                TCP    PING     SPEED      STATUS
+🇫🇮 Helsinki@FastNet   40ms   313ms    207.0 Mbps  ALIVE
+🇩🇪 Berlin-2@FastNet   81ms   225ms    140.3 Mbps  ALIVE
+old-broken            -      -        -           DEAD (context deadline exceeded)
 ```
 
 `TCP` is the pure network round-trip to the server; `PING` is time-to-first-byte of a full HTTPS request through the tunnel (~4–6 round trips plus Reality/TLS handshakes).
