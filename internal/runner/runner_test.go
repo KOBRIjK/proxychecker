@@ -11,6 +11,7 @@ import (
 
 	"github.com/biohedge/proxychecker/internal/engine"
 	"github.com/biohedge/proxychecker/internal/node"
+	"github.com/biohedge/proxychecker/internal/speed"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -221,7 +222,7 @@ func TestSpeedPhasePartialDownloadCounts(t *testing.T) {
 		return maxBytes / 4, 2 * time.Second, context.DeadlineExceeded
 	}
 
-	speedPhaseWith(rs, Options{SpeedBytes: 1 << 20}, fakeFind(&fakeEngine{}), download)
+	speedPhaseWith(rs, Options{SpeedBytes: 1 << 20, Speed: speed.Target{URL: "https://speed.cloudflare.com/__down?bytes=1048576"}}, fakeFind(&fakeEngine{}), download)
 	assert.Equal(t, int32(1), calls.Load(), "no fallback retry when bytes were received")
 	assert.InDelta(t, 1.048, rs[0].SpeedMbps, 0.001)
 	assert.Empty(t, rs[0].Err)
@@ -234,14 +235,14 @@ func TestSpeedPhaseFallbackRetry(t *testing.T) {
 	var calls atomic.Int32
 	download := func(_ string, url string, _ int64, _ func(int64)) (int64, time.Duration, error) {
 		if calls.Add(1) == 1 {
-			assert.Contains(t, url, "speed.cloudflare.com/__down?bytes=500")
+			assert.Contains(t, url, "__down?bytes=500")
 			return 0, 0, errors.New("boom")
 		}
 		assert.Contains(t, url, "fallback")
 		return 1000, time.Second, nil
 	}
 
-	opts := Options{SpeedBytes: 500, SpeedFallbackURL: "http://fallback/file"}
+	opts := Options{SpeedBytes: 500, Speed: speed.Target{URL: "https://speed.cloudflare.com/__down?bytes=500"}, SpeedSecond: &speed.Target{URL: "http://fallback/file"}}
 	speedPhaseWith(rs, opts, fakeFind(&fakeEngine{}), download)
 	assert.Equal(t, int32(2), calls.Load())
 	assert.InDelta(t, 0.008, rs[0].SpeedMbps, 0.001)

@@ -8,6 +8,7 @@ import (
 
 	"github.com/biohedge/proxychecker/internal/node"
 	"github.com/biohedge/proxychecker/internal/runner"
+	"github.com/biohedge/proxychecker/internal/speed"
 	"github.com/biohedge/proxychecker/internal/subformat"
 	"github.com/biohedge/proxychecker/internal/ui"
 	tea "github.com/charmbracelet/bubbletea"
@@ -18,7 +19,11 @@ func main() {
 	waveSize := flag.Int("wave-size", 25, "number of parallel availability checks")
 	speedMB := flag.Int("speed-mb", 15, "speed test download size, MiB")
 	timeout := flag.Duration("timeout", 8*time.Second, "per-check timeout")
-	speedFallback := flag.String("speed-fallback-url", runner.DefaultSpeedFallback, "fallback speed test URL")
+	speedProvider := flag.String("speed-provider", "cloudflare", "speed test provider: cloudflare | speedtest | url")
+	speedRegion := flag.String("speed-region", "", "speedtest region filter: country code/name, city or sponsor substring")
+	speedServer := flag.String("speed-server", "", "pin a specific speedtest server id")
+	speedURL := flag.String("speed-url", "", "direct URL to download from (implies the url provider)")
+	speedFallback := flag.String("speed-fallback-url", speed.OVHSecondaryURL, "secondary target used when the primary yields zero bytes")
 	flag.Usage = func() {
 		fmt.Fprintln(os.Stderr, "usage: proxychecker [flags] <subscription-url | vless://link> ...\n\nflags:")
 		flag.PrintDefaults()
@@ -39,9 +44,42 @@ func main() {
 
 	opts := runner.DefaultOptions()
 	opts.WaveSize = *waveSize
-	opts.SpeedBytes = int64(*speedMB) << 20
 	opts.Timeout = *timeout
-	opts.SpeedFallbackURL = *speedFallback
+
+	provName := *speedProvider
+	if provName == "cloudflare" && *speedURL != "" && !flagPassed("speed-provider") {
+		provName = "url"
+	}
+	prov, err := speed.Find(provName)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(2)
+	}
+
+	req := speed.Request{
+		Region:   *speedRegion,
+		ServerID: *speedServer,
+		URL:      *speedURL,
+		Bytes:    int64(*speedMB) << 20,
+	}
+	if cap := prov.Cap(); cap > 0 && req.Bytes > cap {
+		fmt.Fprintf(os.Stderr, "note: %s provider caps payload at %d MiB; using %d MiB instead of %d\n",
+			prov.Name(), cap>>20, cap>>20, req.Bytes>>20)
+		req.Bytes = cap
+	}
+	target, err := prov.Resolve(req)
+	if err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+	opts.SpeedBytes = req.Bytes
+	opts.Speed = target
+	if sec, ok := prov.Secondary(req); ok {
+		opts.SpeedSecond = &sec
+	}
+	if flagPassed("speed-fallback-url") {
+		opts.SpeedSecond = &speed.Target{URL: *speedFallback, Label: "fallback"}
+	}
 
 	if term.IsTerminal(int(os.Stdout.Fd())) {
 		results, err := runTUI(nodes, opts)
@@ -68,4 +106,14 @@ func runTUI(nodes []node.Node, opts runner.Options) ([]runner.Result, error) {
 		return nil, fmt.Errorf("unexpected model type %T", final)
 	}
 	return tm.Results(), nil
+}
+
+func flagPassed(name string) bool {
+	found := false
+	flag.Visit(func(f *flag.Flag) {
+		if f.Name == name {
+			found = true
+		}
+	})
+	return found
 }

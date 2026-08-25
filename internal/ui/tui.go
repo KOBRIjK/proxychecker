@@ -169,7 +169,8 @@ func (m Model) View() string {
 		if len(name) > 40 {
 			name = name[:39] + "…"
 		}
-		b.WriteString(fmt.Sprintf("  %s %s  %.1f/%.1f MiB", sp, name, mib(m.curDone), mib(m.curTotal)))
+		label := m.opts.Speed.Label
+		b.WriteString(fmt.Sprintf("  %s %s · %s · %.1f/%.1f MiB", sp, name, label, mib(m.curDone), mib(m.curTotal)))
 		if m.curMbps > 0 {
 			b.WriteString(speedColStyle.Render(fmt.Sprintf("  %.1f Mbps", m.curMbps)))
 		}

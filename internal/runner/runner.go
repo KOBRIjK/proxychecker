@@ -14,6 +14,7 @@ import (
 
 	"github.com/biohedge/proxychecker/internal/engine"
 	"github.com/biohedge/proxychecker/internal/node"
+	"github.com/biohedge/proxychecker/internal/speed"
 	"golang.org/x/net/proxy"
 )
 
@@ -22,9 +23,7 @@ const (
 	StatusDead        = "dead"
 	StatusUnsupported = "unsupported"
 
-	DefaultTargetURL     = "https://www.gstatic.com/generate_204"
-	DefaultSpeedURL      = "https://speed.cloudflare.com/__down?bytes="
-	DefaultSpeedFallback = "https://proof.ovh.net/files/10Mb.dat"
+	DefaultTargetURL = "https://www.gstatic.com/generate_204"
 
 	tcpPingTimeout = 3 * time.Second
 )
@@ -39,22 +38,23 @@ type Result struct {
 }
 
 type Options struct {
-	WaveSize         int
-	Timeout          time.Duration
-	SpeedBytes       int64
-	TargetURL        string
-	SpeedFallbackURL string
-	Progress         func(phase string, done, total int)
-	OnSpeedDetail    func(nodeName string, doneBytes, totalBytes int64, mbps float64)
+	WaveSize      int
+	Timeout       time.Duration
+	SpeedBytes    int64
+	TargetURL     string
+	Speed         speed.Target
+	SpeedSecond   *speed.Target
+	Progress      func(phase string, done, total int)
+	OnSpeedDetail func(nodeName string, doneBytes, totalBytes int64, mbps float64)
 }
 
 func DefaultOptions() Options {
 	return Options{
-		WaveSize:         25,
-		Timeout:          8 * time.Second,
-		SpeedBytes:       15 << 20,
-		TargetURL:        DefaultTargetURL,
-		SpeedFallbackURL: DefaultSpeedFallback,
+		WaveSize:   25,
+		Timeout:    8 * time.Second,
+		SpeedBytes: 15 << 20,
+		TargetURL:  DefaultTargetURL,
+		Speed:      speed.Target{URL: fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", int64(15<<20)), Label: "cloudflare"},
 	}
 }
 
@@ -218,10 +218,9 @@ func measureSpeed(download downloadFunc, addr string, opts Options) (int64, time
 }
 
 func measureSpeedWith(download downloadFunc, addr string, opts Options, onBytes func(n int64)) (int64, time.Duration, error) {
-	url := fmt.Sprintf("%s%d", DefaultSpeedURL, opts.SpeedBytes)
-	n, elapsed, err := download(addr, url, opts.SpeedBytes, onBytes)
-	if err != nil && n == 0 {
-		n, elapsed, err = download(addr, opts.SpeedFallbackURL, opts.SpeedBytes, onBytes)
+	n, elapsed, err := download(addr, opts.Speed.URL, opts.SpeedBytes, onBytes)
+	if err != nil && n == 0 && opts.SpeedSecond != nil {
+		n, elapsed, err = download(addr, opts.SpeedSecond.URL, opts.SpeedBytes, onBytes)
 	}
 	if n > 0 {
 		err = nil
