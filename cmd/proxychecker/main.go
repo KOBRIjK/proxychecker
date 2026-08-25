@@ -75,7 +75,12 @@ func main() {
 			prov.Name(), cap>>20, cap>>20, req.Bytes>>20)
 		req.Bytes = cap
 	}
-	target, err := prov.Resolve(req)
+	target, err := func() (speed.Target, error) {
+		if provName != "cloudflare" {
+			fmt.Fprintf(os.Stderr, "resolving %s target (region=%q server=%q)...\n", provName, *speedRegion, *speedServer)
+		}
+		return prov.Resolve(req)
+	}()
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "error: %v\n", err)
 		os.Exit(1)

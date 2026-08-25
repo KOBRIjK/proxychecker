@@ -9,8 +9,8 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -74,6 +74,31 @@ var probeServer = func(host string) time.Duration {
 	return time.Since(start)
 }
 
+const probeConcurrency = 10
+
+func probeBest(servers []ooklaServer) ooklaServer {
+	rtts := make([]time.Duration, len(servers))
+	sem := make(chan struct{}, probeConcurrency)
+	var wg sync.WaitGroup
+	for i := range servers {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			sem <- struct{}{}
+			rtts[i] = probeServer(servers[i].Host)
+			<-sem
+		}(i)
+	}
+	wg.Wait()
+	best := 0
+	for i := range servers {
+		if rtts[i] < rtts[best] {
+			best = i
+		}
+	}
+	return servers[best]
+}
+
 func (s Speedtest) Resolve(req Request) (Target, error) {
 	servers, err := fetchServers(req.Region)
 	if err != nil {
@@ -100,10 +125,7 @@ func (s Speedtest) Resolve(req Request) (Target, error) {
 	}
 	best := candidates[0]
 	if len(candidates) > 1 {
-		sort.Slice(candidates, func(i, j int) bool {
-			return probeServer(candidates[i].Host) < probeServer(candidates[j].Host)
-		})
-		best = candidates[0]
+		best = probeBest(candidates)
 	}
 	return s.target(best), nil
 }
