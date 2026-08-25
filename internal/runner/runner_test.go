@@ -135,6 +135,42 @@ func TestAvailabilityRespectsWaveSize(t *testing.T) {
 	assert.LessOrEqual(t, peak.Load(), int64(wave), "concurrency must not exceed wave size")
 }
 
+func TestProgressStartsAtZero(t *testing.T) {
+	t.Parallel()
+
+	var mu sync.Mutex
+	var avail, speedEv [][2]int
+	nodes := []node.Node{mkNode("a"), mkNode("b")}
+	availRes := availabilityWith(nodes, Options{WaveSize: 2, Progress: func(phase string, d, tot int) {
+		if phase == "availability" {
+			mu.Lock()
+			avail = append(avail, [2]int{d, tot})
+			mu.Unlock()
+		}
+	}}, fakeFind(&fakeEngine{}), func(_, _ string) (int, time.Duration, error) { return 204, 0, nil })
+	require.Len(t, availRes, 2)
+	mu.Lock()
+	assert.Equal(t, [2]int{0, 2}, avail[0])
+	assert.Equal(t, [2]int{2, 2}, avail[len(avail)-1])
+	mu.Unlock()
+
+	speedRes := []Result{{Node: mkNode("a"), Status: StatusAlive}}
+	speedPhaseWith(speedRes, Options{Progress: func(phase string, d, tot int) {
+		if phase == "speed" {
+			mu.Lock()
+			speedEv = append(speedEv, [2]int{d, tot})
+			mu.Unlock()
+		}
+	}}, fakeFind(&fakeEngine{}), func(_ string, _ string, _ int64, _ func(int64)) (int64, time.Duration, error) {
+		return 100, time.Second, nil
+	})
+	mu.Lock()
+	defer mu.Unlock()
+	require.NotEmpty(t, speedEv)
+	assert.Equal(t, [2]int{0, 1}, speedEv[0])
+	assert.Equal(t, [2]int{1, 1}, speedEv[len(speedEv)-1])
+}
+
 func TestSpeedPhaseSerialOnlyAlive(t *testing.T) {
 	t.Parallel()
 
@@ -149,7 +185,7 @@ func TestSpeedPhaseSerialOnlyAlive(t *testing.T) {
 	type span struct{ start, end time.Time }
 	var spans []span
 
-	download := func(_ string, _ string, maxBytes int64) (int64, time.Duration, error) {
+	download := func(_ string, _ string, maxBytes int64, _ func(int64)) (int64, time.Duration, error) {
 		mu.Lock()
 		s := span{start: time.Now()}
 		mu.Unlock()
@@ -179,7 +215,7 @@ func TestSpeedPhasePartialDownloadCounts(t *testing.T) {
 
 	rs := []Result{{Node: mkNode("slow-but-alive"), Status: StatusAlive}}
 	var calls atomic.Int32
-	download := func(_ string, url string, maxBytes int64) (int64, time.Duration, error) {
+	download := func(_ string, url string, maxBytes int64, _ func(int64)) (int64, time.Duration, error) {
 		calls.Add(1)
 		assert.Contains(t, url, "speed.cloudflare.com")
 		return maxBytes / 4, 2 * time.Second, context.DeadlineExceeded
@@ -196,7 +232,7 @@ func TestSpeedPhaseFallbackRetry(t *testing.T) {
 
 	rs := []Result{{Node: mkNode("flaky"), Status: StatusAlive}}
 	var calls atomic.Int32
-	download := func(_ string, url string, _ int64) (int64, time.Duration, error) {
+	download := func(_ string, url string, _ int64, _ func(int64)) (int64, time.Duration, error) {
 		if calls.Add(1) == 1 {
 			assert.Contains(t, url, "speed.cloudflare.com/__down?bytes=500")
 			return 0, 0, errors.New("boom")

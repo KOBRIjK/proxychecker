@@ -10,8 +10,12 @@ import (
 
 func RenderPlain(w io.Writer, results []runner.Result) {
 	tw := tabwriter.NewWriter(w, 0, 4, 3, ' ', 0)
-	fmt.Fprintln(tw, "SERVER\tPING\tSPEED\tSTATUS")
+	fmt.Fprintln(tw, "SERVER\tTCP\tPING\tSPEED\tSTATUS")
 	for _, r := range results {
+		tcp := "-"
+		if r.TCPPing > 0 {
+			tcp = fmt.Sprintf("%dms", r.TCPPing.Milliseconds())
+		}
 		ping := "-"
 		if r.Latency > 0 {
 			ping = fmt.Sprintf("%dms", r.Latency.Milliseconds())
@@ -31,7 +35,7 @@ func RenderPlain(w io.Writer, results []runner.Result) {
 		if r.Status != runner.StatusAlive && r.Err != "" {
 			detail = fmt.Sprintf(" (%s)", truncate(r.Err, 60))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s%s\n", r.Node.Name, ping, speed, status, detail)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", r.Node.Name, tcp, ping, speed, status, detail)
 	}
 	tw.Flush()
 }

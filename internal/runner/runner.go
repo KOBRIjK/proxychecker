@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"slices"
 	"sync"
@@ -24,11 +25,14 @@ const (
 	DefaultTargetURL     = "https://www.gstatic.com/generate_204"
 	DefaultSpeedURL      = "https://speed.cloudflare.com/__down?bytes="
 	DefaultSpeedFallback = "https://proof.ovh.net/files/10Mb.dat"
+
+	tcpPingTimeout = 3 * time.Second
 )
 
 type Result struct {
 	Node      node.Node
 	Status    string
+	TCPPing   time.Duration
 	Latency   time.Duration
 	SpeedMbps float64
 	Err       string
@@ -41,6 +45,7 @@ type Options struct {
 	TargetURL        string
 	SpeedFallbackURL string
 	Progress         func(phase string, done, total int)
+	OnSpeedDetail    func(nodeName string, doneBytes, totalBytes int64, mbps float64)
 }
 
 func DefaultOptions() Options {
@@ -54,7 +59,7 @@ func DefaultOptions() Options {
 }
 
 type probeFunc func(proxyAddr, targetURL string) (status int, latency time.Duration, err error)
-type downloadFunc func(proxyAddr, url string, maxBytes int64) (bytes int64, elapsed time.Duration, err error)
+type downloadFunc func(proxyAddr, url string, maxBytes int64, onBytes func(n int64)) (bytes int64, elapsed time.Duration, err error)
 type findFunc func(n node.Node) (engine.Engine, error)
 
 type progressCounter struct {
@@ -63,6 +68,15 @@ type progressCounter struct {
 	phase string
 	total int
 	done  int
+}
+
+func (p *progressCounter) start() {
+	if p.fn == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.fn(p.phase, p.done, p.total)
 }
 
 func (p *progressCounter) tick() {
@@ -107,14 +121,19 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 		go func() {
 			defer wg.Done()
 			for j := range jobs {
-				addr, stop, err := j.eng.Start(nodes[j.idx])
+				n := nodes[j.idx]
+				r := Result{Node: n}
+				if ep := endpoint(n); ep != "" {
+					r.TCPPing, _ = tcpPing(ep)
+				}
+				addr, stop, err := j.eng.Start(n)
 				if err != nil {
 					results[j.idx] = deadResult(nodes[j.idx], err)
 					continue
 				}
 				status, latency, perr := probe(addr, opts.TargetURL)
 				stop()
-				r := Result{Node: nodes[j.idx], Latency: latency}
+				r.Latency = latency
 				if perr != nil {
 					r.Err = perr.Error()
 				}
@@ -132,6 +151,7 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 	}
 
 	pc := &progressCounter{fn: opts.Progress, phase: "availability", total: len(nodes)}
+	pc.start()
 	for i, n := range nodes {
 		eng, err := find(n)
 		if err != nil {
@@ -162,6 +182,7 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 	}
 
 	pc := &progressCounter{fn: opts.Progress, phase: "speed", total: aliveCount}
+	pc.start()
 	for i := range results {
 		r := &results[i]
 		if r.Status != StatusAlive {
@@ -179,8 +200,10 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 			pc.tick()
 			continue
 		}
-		n, elapsed, derr := measureSpeed(download, addr, opts)
+		hook := speedDetailHook(r.Node.Name, opts.SpeedBytes, opts.OnSpeedDetail)
+		n, elapsed, derr := measureSpeedWith(download, addr, opts, hook)
 		stop()
+		reportSpeedDetail(opts.OnSpeedDetail, r.Node.Name, n, opts.SpeedBytes, 0)
 		if derr == nil && elapsed > 0 {
 			r.SpeedMbps = float64(n) * 8 / elapsed.Seconds() / 1e6
 		} else if derr != nil {
@@ -191,15 +214,49 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 }
 
 func measureSpeed(download downloadFunc, addr string, opts Options) (int64, time.Duration, error) {
+	return measureSpeedWith(download, addr, opts, nil)
+}
+
+func measureSpeedWith(download downloadFunc, addr string, opts Options, onBytes func(n int64)) (int64, time.Duration, error) {
 	url := fmt.Sprintf("%s%d", DefaultSpeedURL, opts.SpeedBytes)
-	n, elapsed, err := download(addr, url, opts.SpeedBytes)
+	n, elapsed, err := download(addr, url, opts.SpeedBytes, onBytes)
 	if err != nil && n == 0 {
-		n, elapsed, err = download(addr, opts.SpeedFallbackURL, opts.SpeedBytes)
+		n, elapsed, err = download(addr, opts.SpeedFallbackURL, opts.SpeedBytes, onBytes)
 	}
 	if n > 0 {
 		err = nil
 	}
 	return n, elapsed, err
+}
+
+const detailInterval = 200 * time.Millisecond
+
+func speedDetailHook(name string, total int64, fn func(string, int64, int64, float64)) func(n int64) {
+	var mu sync.Mutex
+	var lastSent int64
+	var last time.Time
+	return func(n int64) {
+		if fn == nil {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		mbps := 0.0
+		if !last.IsZero() {
+			if dt := now.Sub(last).Seconds(); dt > 0 {
+				mbps = float64(n-lastSent) * 8 / dt / 1e6
+			}
+		}
+		last, lastSent = now, n
+		fn(name, n, total, mbps)
+	}
+}
+
+func reportSpeedDetail(fn func(string, int64, int64, float64), name string, done, total int64, mbps float64) {
+	if fn != nil {
+		fn(name, done, total, mbps)
+	}
 }
 
 func Rank(results []Result) []Result {
@@ -223,6 +280,24 @@ func sortGroup(group []Result) {
 	slices.SortStableFunc(group, func(a, b Result) int {
 		return cmp.Compare(b.SpeedMbps, a.SpeedMbps)
 	})
+}
+
+func endpoint(n node.Node) string {
+	host, port := n.Params["address"], n.Params["port"]
+	if host == "" || port == "" {
+		return ""
+	}
+	return net.JoinHostPort(host, port)
+}
+
+func tcpPing(addr string) (time.Duration, error) {
+	start := time.Now()
+	conn, err := net.DialTimeout("tcp", addr, tcpPingTimeout)
+	if err != nil {
+		return 0, err
+	}
+	conn.Close()
+	return time.Since(start), nil
 }
 
 func deadResult(n node.Node, err error) Result {
@@ -256,7 +331,7 @@ func probeThroughSOCKS(timeout time.Duration) probeFunc {
 }
 
 func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
-	return func(proxyAddr, url string, maxBytes int64) (int64, time.Duration, error) {
+	return func(proxyAddr, url string, maxBytes int64, onBytes func(n int64)) (int64, time.Duration, error) {
 		budget := timeout + time.Duration(maxBytes/(1<<20))*time.Second
 		client, cleanup, err := socksClientBudget(proxyAddr, timeout, budget)
 		if err != nil {
@@ -279,7 +354,7 @@ func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
 			return 0, 0, fmt.Errorf("speed test returned status %d", resp.StatusCode)
 		}
 		start := time.Now()
-		n, err := io.Copy(io.Discard, io.LimitReader(resp.Body, maxBytes))
+		n, err := io.Copy(io.Discard, &progressReader{r: io.LimitReader(resp.Body, maxBytes), fn: onBytes})
 		elapsed := time.Since(start)
 		if n > 0 {
 			return n, elapsed, nil
@@ -289,6 +364,26 @@ func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
 		}
 		return n, elapsed, nil
 	}
+}
+
+type progressReader struct {
+	r        io.Reader
+	fn       func(n int64)
+	total    int64
+	lastEmit time.Time
+}
+
+func (p *progressReader) Read(b []byte) (int, error) {
+	n, err := p.r.Read(b)
+	p.total += int64(n)
+	if p.fn != nil && n > 0 {
+		now := time.Now()
+		if p.lastEmit.IsZero() || now.Sub(p.lastEmit) >= detailInterval {
+			p.lastEmit = now
+			p.fn(p.total)
+		}
+	}
+	return n, err
 }
 
 func socksClient(proxyAddr string, timeout time.Duration) (*http.Client, func(), error) {

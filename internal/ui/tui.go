@@ -3,6 +3,7 @@ package ui
 import (
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/biohedge/proxychecker/internal/node"
 	"github.com/biohedge/proxychecker/internal/runner"
@@ -21,6 +22,23 @@ type doneMsg struct {
 	err     error
 }
 
+type speedDetailMsg struct {
+	name  string
+	done  int64
+	total int64
+	mbps  float64
+}
+
+type tickMsg struct{}
+
+var spinnerFrames = []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}
+
+const spinnerInterval = 120 * time.Millisecond
+
+func tickCmd() tea.Cmd {
+	return tea.Tick(spinnerInterval, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
 type Model struct {
 	ch    chan tea.Msg
 	opts  runner.Options
@@ -28,10 +46,16 @@ type Model struct {
 
 	width      int
 	phase      string
+	frame      int
 	availDone  int
 	availTotal int
 	speedDone  int
 	speedTotal int
+	curName    string
+	curDone    int64
+	curTotal   int64
+	curMbps    float64
+	curActive  bool
 	results    []runner.Result
 	runErr     error
 	quitting   bool
@@ -56,13 +80,17 @@ func New(nodes []node.Node, opts runner.Options) (Model, tea.Cmd) {
 			ch <- phaseMsg{phase: phase, done: done, total: total}
 		}
 		optsCopy.Progress = progress
+		optsCopy.OnSpeedDetail = func(name string, done, total int64, mbps float64) {
+			defer func() { _ = recover() }()
+			ch <- speedDetailMsg{name: name, done: done, total: total, mbps: mbps}
+		}
 		res := runner.Run(nodes, optsCopy)
 		defer func() { _ = recover() }()
 		ch <- doneMsg{results: res}
 		close(ch)
 	}()
 	m := Model{ch: ch, opts: opts, count: len(nodes)}
-	return m, listenCmd(ch)
+	return m, tea.Batch(listenCmd(ch), tickCmd())
 }
 
 func listenCmd(ch <-chan tea.Msg) tea.Cmd {
@@ -75,7 +103,7 @@ func listenCmd(ch <-chan tea.Msg) tea.Cmd {
 	}
 }
 
-func (m Model) Init() tea.Cmd { return listenCmd(m.ch) }
+func (m Model) Init() tea.Cmd { return tea.Batch(listenCmd(m.ch), tickCmd()) }
 
 func (m Model) Results() []runner.Result { return m.results }
 
@@ -86,6 +114,9 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.quitting = true
 			return m, tea.Quit
 		}
+	case tickMsg:
+		m.frame = (m.frame + 1) % len(spinnerFrames)
+		return m, tickCmd()
 	case tea.WindowSizeMsg:
 		m.width = msg.Width
 	case phaseMsg:
@@ -100,6 +131,13 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if m.phase == "" {
 			m.phase = msg.phase
+		}
+		return m, listenCmd(m.ch)
+	case speedDetailMsg:
+		m.curName, m.curDone, m.curTotal, m.curMbps = msg.name, msg.done, msg.total, msg.mbps
+		m.curActive = true
+		if msg.done >= msg.total && msg.total > 0 {
+			m.curActive = false
 		}
 		return m, listenCmd(m.ch)
 	case doneMsg:
@@ -124,12 +162,26 @@ func (m Model) View() string {
 		b.WriteString("\n")
 		b.WriteString(m.line("Speed", m.speedDone, m.speedTotal))
 	}
+	if m.curActive && m.results == nil {
+		b.WriteString("\n")
+		sp := dimStyle.Render(spinnerFrames[m.frame])
+		name := m.curName
+		if len(name) > 40 {
+			name = name[:39] + "…"
+		}
+		b.WriteString(fmt.Sprintf("  %s %s  %.1f/%.1f MiB", sp, name, mib(m.curDone), mib(m.curTotal)))
+		if m.curMbps > 0 {
+			b.WriteString(speedColStyle.Render(fmt.Sprintf("  %.1f Mbps", m.curMbps)))
+		}
+	}
 	if m.phase == "" && m.availTotal == 0 {
 		b.WriteString(dimStyle.Render("\nStarting...\n"))
 	}
 	b.WriteString(dimStyle.Render("\nq — quit"))
 	return b.String()
 }
+
+func mib(b int64) float64 { return float64(b) / (1 << 20) }
 
 func (m Model) line(label string, done, total int) string {
 	const w = 30
@@ -152,11 +204,15 @@ func FinalTable(results []runner.Result) string {
 			nameW = len(r.Node.Name)
 		}
 	}
-	head := fmt.Sprintf("  %-*s  %6s  %10s  %s", nameW, "SERVER", "PING", "SPEED", "STATUS")
+	head := fmt.Sprintf("  %-*s  %5s  %6s  %10s  %s", nameW, "SERVER", "TCP", "PING", "SPEED", "STATUS")
 	var b strings.Builder
 	b.WriteString(titleStyle.Render(head) + "\n")
 	b.WriteString(dimStyle.Render(strings.Repeat("─", len(head)-2)) + "\n")
 	for _, r := range results {
+		tcp := "-"
+		if r.TCPPing > 0 {
+			tcp = fmt.Sprintf("%dms", r.TCPPing.Milliseconds())
+		}
 		ping := "-"
 		if r.Latency > 0 {
 			ping = fmt.Sprintf("%dms", r.Latency.Milliseconds())
@@ -165,7 +221,7 @@ func FinalTable(results []runner.Result) string {
 		if r.SpeedMbps > 0 {
 			speed = fmt.Sprintf("%.1f Mbps", r.SpeedMbps)
 		}
-		row := fmt.Sprintf("  %-*s  %6s  %10s", nameW, r.Node.Name, ping, speed)
+		row := fmt.Sprintf("  %-*s  %5s  %6s  %10s", nameW, r.Node.Name, tcp, ping, speed)
 		switch r.Status {
 		case runner.StatusAlive:
 			b.WriteString(row +
