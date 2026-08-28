@@ -5,7 +5,11 @@ import (
 	"fmt"
 )
 
-const CloudflareCap = 100 << 20
+const (
+	CloudflareCap                 = 100 << 20
+	cloudflareSmallRequestLimit   = 10 << 20
+	cloudflareLargeRequestMinimum = 20 << 20
+)
 
 type Cloudflare struct{}
 
@@ -17,10 +21,18 @@ func (Cloudflare) Resolve(req Request) (Target, error) {
 	if b <= 0 {
 		return Target{}, errors.New("payload size must be positive")
 	}
+	targetBytes := cloudflareRequestBytes(b)
 	return Target{
-		URL:   fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", b),
+		URL:   fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", targetBytes),
 		Label: "cloudflare",
 	}, nil
+}
+
+func cloudflareRequestBytes(bytes int64) int64 {
+	if bytes > cloudflareSmallRequestLimit && bytes < cloudflareLargeRequestMinimum {
+		return cloudflareLargeRequestMinimum
+	}
+	return bytes
 }
 
 func (Cloudflare) Secondary(req Request) (Target, bool) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -162,8 +163,8 @@ func TestProgressStartsAtZero(t *testing.T) {
 			speedEv = append(speedEv, [2]int{d, tot})
 			mu.Unlock()
 		}
-	}}, fakeFind(&fakeEngine{}), func(_ string, _ string, _ int64, _ func(int64)) (int64, time.Duration, error) {
-		return 100, time.Second, nil
+	}}, fakeFind(&fakeEngine{}), func(_ string, _ string, _ int64, _ func(int64)) (downloadResult, error) {
+		return downloadResult{bytes: 100, elapsed: time.Second}, nil
 	})
 	mu.Lock()
 	defer mu.Unlock()
@@ -186,7 +187,7 @@ func TestSpeedPhaseSerialOnlyAlive(t *testing.T) {
 	type span struct{ start, end time.Time }
 	var spans []span
 
-	download := func(_ string, _ string, maxBytes int64, _ func(int64)) (int64, time.Duration, error) {
+	download := func(_ string, _ string, maxBytes int64, _ func(int64)) (downloadResult, error) {
 		mu.Lock()
 		s := span{start: time.Now()}
 		mu.Unlock()
@@ -195,7 +196,7 @@ func TestSpeedPhaseSerialOnlyAlive(t *testing.T) {
 		s.end = time.Now()
 		spans = append(spans, s)
 		mu.Unlock()
-		return maxBytes / 2, 100 * time.Millisecond, nil
+		return downloadResult{bytes: maxBytes / 2, elapsed: 100 * time.Millisecond}, nil
 	}
 
 	speedPhaseWith(results, Options{Timeout: time.Second, SpeedBytes: 1 << 20}, fakeFind(&fakeEngine{}), download)
@@ -216,16 +217,146 @@ func TestSpeedPhasePartialDownloadCounts(t *testing.T) {
 
 	rs := []Result{{Node: mkNode("slow-but-alive"), Status: StatusAlive}}
 	var calls atomic.Int32
-	download := func(_ string, url string, maxBytes int64, _ func(int64)) (int64, time.Duration, error) {
+	download := func(_ string, url string, maxBytes int64, _ func(int64)) (downloadResult, error) {
 		calls.Add(1)
 		assert.Contains(t, url, "speed.cloudflare.com")
-		return maxBytes / 4, 2 * time.Second, context.DeadlineExceeded
+		return downloadResult{bytes: maxBytes / 4, elapsed: 2 * time.Second}, context.DeadlineExceeded
 	}
 
-	speedPhaseWith(rs, Options{SpeedBytes: 1 << 20, Speed: speed.Target{URL: "https://speed.cloudflare.com/__down?bytes=1048576"}}, fakeFind(&fakeEngine{}), download)
+	speedPhaseWith(rs, Options{
+		SpeedBytes:  1 << 20,
+		Speed:       speed.Target{URL: "https://speed.cloudflare.com/__down?bytes=1048576"},
+		SpeedSecond: &speed.Target{URL: "https://fallback.example/download"},
+	}, fakeFind(&fakeEngine{}), download)
 	assert.Equal(t, int32(1), calls.Load(), "no fallback retry when bytes were received")
 	assert.InDelta(t, 1.048, rs[0].SpeedMbps, 0.001)
 	assert.Empty(t, rs[0].Err)
+}
+
+func TestMeasureSpeedDoesNotFallbackAfterWarmup(t *testing.T) {
+	t.Parallel()
+
+	var calls atomic.Int32
+	download := func(_ string, url string, _ int64, _ func(int64)) (downloadResult, error) {
+		calls.Add(1)
+		assert.Contains(t, url, "speed.cloudflare.com")
+		return downloadResult{bytes: 2 << 20, sampleBytes: 1 << 20, elapsed: time.Second}, context.DeadlineExceeded
+	}
+
+	result, err := measureSpeedWith(download, "proxy", Options{
+		SpeedBytes:  4 << 20,
+		Speed:       speed.Target{URL: "https://speed.cloudflare.com/download"},
+		SpeedSecond: &speed.Target{URL: "https://fallback.example/download"},
+	}, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), calls.Load())
+	assert.Equal(t, int64(2<<20), result.bytes)
+	assert.Equal(t, int64(1<<20), result.sampleBytes)
+}
+
+func TestReadDownloadBodySeparatesWarmupFromSample(t *testing.T) {
+	t.Parallel()
+
+	for _, payload := range []int64{15 << 20, 70 << 20} {
+		result, err := readDownloadBody(&finiteReader{remaining: payload, err: io.EOF}, payload, nil)
+		require.NoError(t, err)
+		assert.Equal(t, payload, result.bytes)
+		assert.Equal(t, payload-warmupBytes(payload), result.sampleBytes)
+		assert.Positive(t, result.elapsed)
+	}
+}
+
+func TestSpeedPhaseUsesSteadyStateSampleForDifferentPayloads(t *testing.T) {
+	t.Parallel()
+
+	const rateBytesPerSecond = int64(1 << 20)
+	measure := func(payload int64) float64 {
+		rs := []Result{{Node: mkNode("node"), Status: StatusAlive}}
+		download := func(_ string, _ string, maxBytes int64, _ func(int64)) (downloadResult, error) {
+			sampleBytes := maxBytes - warmupBytes(maxBytes)
+			return downloadResult{
+				bytes:       maxBytes,
+				sampleBytes: sampleBytes,
+				elapsed:     time.Duration(sampleBytes) * time.Second / time.Duration(rateBytesPerSecond),
+			}, nil
+		}
+		speedPhaseWith(rs, Options{
+			SpeedBytes: payload,
+			Speed:      speed.Target{URL: "https://speed.example/download"},
+		}, fakeFind(&fakeEngine{}), download)
+		return rs[0].SpeedMbps
+	}
+
+	small := measure(15 << 20)
+	large := measure(70 << 20)
+	assert.InDelta(t, small, large, 0.000001)
+	assert.InDelta(t, 8.388608, small, 0.000001)
+}
+
+func TestReadDownloadBodyDeadlineDuringWarmupKeepsBytes(t *testing.T) {
+	t.Parallel()
+
+	payload := int64(15 << 20)
+	warmup := warmupBytes(payload)
+	deadline := errors.New("deadline")
+	result, err := readDownloadBody(&finiteReader{remaining: warmup / 2, err: deadline}, payload, nil)
+
+	assert.ErrorIs(t, err, deadline)
+	assert.Equal(t, warmup/2, result.bytes)
+	assert.Zero(t, result.sampleBytes)
+}
+
+func TestReadDownloadBodyDeadlineAfterWarmupKeepsSample(t *testing.T) {
+	t.Parallel()
+
+	payload := int64(15 << 20)
+	warmup := warmupBytes(payload)
+	sample := int64(2 << 20)
+	deadline := errors.New("deadline")
+	result, err := readDownloadBody(&finiteReader{remaining: warmup + sample, err: deadline}, payload, nil)
+
+	assert.ErrorIs(t, err, deadline)
+	assert.Equal(t, warmup+sample, result.bytes)
+	assert.Equal(t, sample, result.sampleBytes)
+}
+
+func TestReadDownloadBodyWithoutSampleUsesBodyElapsed(t *testing.T) {
+	t.Parallel()
+
+	payload := int64(10 << 20)
+	warmup := warmupBytes(payload)
+	delay := 30 * time.Millisecond
+	result, err := readDownloadBody(&finiteReader{
+		remaining: warmup,
+		err:       io.EOF,
+		delay:     delay,
+	}, payload, nil)
+
+	require.NoError(t, err)
+	assert.Equal(t, warmup, result.bytes)
+	assert.Zero(t, result.sampleBytes)
+	assert.GreaterOrEqual(t, result.elapsed, delay)
+}
+
+type finiteReader struct {
+	remaining int64
+	err       error
+	delay     time.Duration
+	delayed   bool
+}
+
+func (r *finiteReader) Read(p []byte) (int, error) {
+	if r.remaining == 0 {
+		return 0, r.err
+	}
+	if !r.delayed && r.delay > 0 {
+		time.Sleep(r.delay)
+		r.delayed = true
+	}
+	n := min(int64(len(p)), r.remaining)
+	r.remaining -= n
+	return int(n), nil
 }
 
 func TestSpeedPhaseFallbackRetry(t *testing.T) {
@@ -233,13 +364,13 @@ func TestSpeedPhaseFallbackRetry(t *testing.T) {
 
 	rs := []Result{{Node: mkNode("flaky"), Status: StatusAlive}}
 	var calls atomic.Int32
-	download := func(_ string, url string, _ int64, _ func(int64)) (int64, time.Duration, error) {
+	download := func(_ string, url string, _ int64, _ func(int64)) (downloadResult, error) {
 		if calls.Add(1) == 1 {
 			assert.Contains(t, url, "__down?bytes=500")
-			return 0, 0, errors.New("boom")
+			return downloadResult{}, errors.New("boom")
 		}
 		assert.Contains(t, url, "fallback")
-		return 1000, time.Second, nil
+		return downloadResult{bytes: 1000, elapsed: time.Second}, nil
 	}
 
 	opts := Options{SpeedBytes: 500, Speed: speed.Target{URL: "https://speed.cloudflare.com/__down?bytes=500"}, SpeedSecond: &speed.Target{URL: "http://fallback/file"}}

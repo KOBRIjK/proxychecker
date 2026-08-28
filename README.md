@@ -7,7 +7,7 @@ It parses classic base64-encoded VLESS subscription URLs (or standalone `vless:/
 ## Features
 
 - **Availability check** — parallel waves of HTTPS probes through each tunnel; any 2xx response means alive
-- **Speed measurement** — fixed-size download through each alive tunnel, strictly sequential so results are comparable; interrupted transfers still produce valid numbers from received bytes
+- **Speed measurement** — fixed-size download through each alive tunnel, strictly sequential so results are comparable; final Mbps uses the post-warm-up body rate and interrupted transfers still produce valid numbers from received bytes
 - **TCP RTT column** — raw network round-trip to the server, separate from tunnel handshake overhead
 - **TUI progress** — live phase bars with spinner and per-server download progress (bytes + instantaneous Mbps); falls back to plain text when piped
 - **Ranked results** — fastest first, dead servers grayed out with failure reasons
@@ -55,7 +55,7 @@ old-broken            -      -        -           DEAD (context deadline exceede
 | Flag | Default | Description |
 |---|---|---|
 | `-wave-size` | `25` | parallel availability checks |
-| `-speed-mb` | `15` | speed test payload size, MiB |
+| `-speed-mb` | `15` | total speed test payload size, MiB; the first up to 1 MiB or 10% is warm-up and excluded from final Mbps |
 | `-timeout` | `8s` | per-check timeout (connect + headers) |
 | `-speed-provider` | `cloudflare` | `cloudflare` \| `speedtest` \| `url` |
 | `-speed-region` | | region filter: country code/name, city or sponsor substring |
@@ -67,6 +67,8 @@ old-broken            -      -        -           DEAD (context deadline exceede
 ```sh
 # default: Cloudflare (capped at 100 MiB per request, larger sizes are clamped)
 proxychecker -speed-mb 50 <sub-url>
+
+Cloudflare rejects request sizes between 10 and 20 MiB. For those sizes the provider requests a 20 MiB response while the checker still reads only the requested number of bytes.
 
 # Ookla/speedtest.net: pick servers by region, auto-select lowest TCP RTT
 proxychecker -speed-provider speedtest -speed-region PL <sub-url>

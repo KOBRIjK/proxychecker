@@ -61,6 +61,10 @@ func TestCloudflareProvider(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "https://speed.cloudflare.com/__down?bytes=8388608", tgt.URL)
 
+	tgt, err = p.Resolve(Request{Bytes: 15 << 20})
+	require.NoError(t, err)
+	assert.Contains(t, tgt.URL, fmt.Sprintf("bytes=%d", 20<<20), "cloudflare rejects requests between 10 and 20 MiB")
+
 	tgt, err = p.Resolve(Request{Bytes: 500 << 20})
 	require.NoError(t, err)
 	assert.Contains(t, tgt.URL, fmt.Sprintf("bytes=%d", 100<<20), "cap must clamp requested size")
