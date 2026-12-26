@@ -259,11 +259,18 @@ func TestReadDownloadBodySeparatesWarmupFromSample(t *testing.T) {
 	t.Parallel()
 
 	for _, payload := range []int64{15 << 20, 70 << 20} {
-		result, err := readDownloadBody(&finiteReader{remaining: payload, err: io.EOF}, payload, nil)
+		// A memory-only read can fit within one Windows clock tick.
+		const delay = 25 * time.Millisecond
+		warmup := warmupBytes(payload)
+		body := io.MultiReader(
+			&finiteReader{remaining: warmup, err: io.EOF},
+			&finiteReader{remaining: payload - warmup, err: io.EOF, delay: delay},
+		)
+		result, err := readDownloadBody(body, payload, nil)
 		require.NoError(t, err)
 		assert.Equal(t, payload, result.bytes)
 		assert.Equal(t, payload-warmupBytes(payload), result.sampleBytes)
-		assert.Positive(t, result.elapsed)
+		assert.GreaterOrEqual(t, result.elapsed, delay)
 	}
 }
 
