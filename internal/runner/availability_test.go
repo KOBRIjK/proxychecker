@@ -50,9 +50,9 @@ func TestHTTPDenialSeparateFromTunnel(t *testing.T) {
 	r := Result{}
 	sampleAvailability(&r, engine.Tunnel{}, Options{Attempts: 5, Targets: []string{"a", "b"}}, func(_ engine.Tunnel, target string) (int, time.Duration, error) {
 		if target == "a" {
-			return 204, 10*time.Millisecond, nil
+			return 204, 10 * time.Millisecond, nil
 		}
-		return 403, 100*time.Millisecond, nil
+		return 403, 100 * time.Millisecond, nil
 	})
 	require.Equal(t, 10, r.Successes)
 	require.Equal(t, 5, r.HTTPGood)

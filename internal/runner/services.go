@@ -28,7 +28,7 @@ var (
 	// Only relative, narrowly shaped public static JavaScript paths can be
 	// discovered. No URLs, queries, traversal, redirects or executable code.
 	telegramScript = regexp.MustCompile("(?i)<script[[:space:]][^>]{0,512}src[[:space:]]*=[[:space:]]*['\"](?:\\./|/a/)?(main(?:[.-][a-z0-9_-]+)*)\\.js['\"]")
-	youtubePlayer = regexp.MustCompile("/s/player/([a-fA-F0-9]{8})/")
+	youtubePlayer  = regexp.MustCompile("/s/player/([a-fA-F0-9]{8})/")
 )
 
 func serviceDiscovery(name string) string {
@@ -127,7 +127,7 @@ func measureServiceWithClient(client *http.Client, target string, budget int64, 
 		}
 		return ServiceResult{Bytes: n, Status: "SMALL"}
 	}
-	result := ServiceResult{Mbps: float64(n)*8/elapsed.Seconds()/1e6, Bytes: n, Status: "OK"}
+	result := ServiceResult{Mbps: float64(n) * 8 / elapsed.Seconds() / 1e6, Bytes: n, Status: "OK"}
 	if err != nil {
 		result.Status = "PARTIAL"
 	}

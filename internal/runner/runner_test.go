@@ -422,7 +422,7 @@ func TestNoDirectFallback(t *testing.T) {
 }
 
 func TestRankPrefersLatencyAndJitter(t *testing.T) {
-	a := Result{Node: mkNode("fast"), Status: StatusAlive, Latency: 200*time.Millisecond, Jitter: 100*time.Millisecond, SpeedMbps: 200}
-	b := Result{Node: mkNode("stable"), Status: StatusAlive, Latency: 100*time.Millisecond, Jitter: 10*time.Millisecond, SpeedMbps: 10}
+	a := Result{Node: mkNode("fast"), Status: StatusAlive, Latency: 200 * time.Millisecond, Jitter: 100 * time.Millisecond, SpeedMbps: 200}
+	b := Result{Node: mkNode("stable"), Status: StatusAlive, Latency: 100 * time.Millisecond, Jitter: 10 * time.Millisecond, SpeedMbps: 10}
 	require.Equal(t, "stable", Rank([]Result{a, b})[0].Node.Name)
 }
