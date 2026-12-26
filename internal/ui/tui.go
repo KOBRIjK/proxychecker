@@ -68,7 +68,6 @@ var (
 	dimStyle      = lipgloss.NewStyle().Foreground(lipgloss.Color("241"))
 	okStyle       = lipgloss.NewStyle().Foreground(lipgloss.Color("46"))
 	speedColStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("51"))
-	italStyle     = lipgloss.NewStyle().Italic(true)
 )
 
 func New(nodes []node.Node, opts runner.Options) (Model, tea.Cmd) {
@@ -196,43 +195,7 @@ func (m Model) line(label string, done, total int) string {
 }
 
 func FinalTable(results []runner.Result) string {
-	nameW := len("SERVER")
-	for _, r := range results {
-		if len(node.Display(r.Node.Name)) > nameW {
-			nameW = len(node.Display(r.Node.Name))
-		}
-	}
-	head := fmt.Sprintf("  %-*s  %5s  %6s  %10s  %s", nameW, "SERVER", "TCP", "PING", "SPEED", "STATUS")
 	var b strings.Builder
-	b.WriteString(titleStyle.Render(head) + "\n")
-	b.WriteString(dimStyle.Render(strings.Repeat("─", len(head)-2)) + "\n")
-	for _, r := range results {
-		tcp := "-"
-		if r.TCPPing > 0 {
-			tcp = fmt.Sprintf("%dms", r.TCPPing.Milliseconds())
-		}
-		ping := "-"
-		if r.Latency > 0 {
-			ping = fmt.Sprintf("%dms", r.Latency.Milliseconds())
-		}
-		speed := "-"
-		if r.SpeedMbps > 0 {
-			speed = fmt.Sprintf("%.1f Mbps", r.SpeedMbps)
-		}
-		row := fmt.Sprintf("  %-*s  %5s  %6s  %10s", nameW, node.Display(r.Node.Name), tcp, ping, speed)
-		switch r.Status {
-		case runner.StatusAlive:
-			b.WriteString(row +
-				fmt.Sprintf("  %s", okStyle.Render("ALIVE")) + "\n")
-		case runner.StatusDead:
-			detail := ""
-			if r.Err != "" {
-				detail = dimStyle.Render(fmt.Sprintf(" (%s)", truncate(node.Display(r.Err), 50)))
-			}
-			b.WriteString(dimStyle.Render(row+"  DEAD") + detail + "\n")
-		default:
-			b.WriteString(dimStyle.Render(row+"  ") + italStyle.Render("UNSUPPORTED") + "\n")
-		}
-	}
+	RenderPlain(&b, results)
 	return b.String()
 }

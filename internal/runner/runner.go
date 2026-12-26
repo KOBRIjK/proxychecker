@@ -21,6 +21,8 @@ import (
 const (
 	StatusAlive       = "alive"
 	StatusDead        = "dead"
+	StatusUnstable    = "unstable"
+	StatusBlocked     = "blocked"
 	StatusUnsupported = "unsupported"
 
 	DefaultTargetURL = "https://www.gstatic.com/generate_204"
@@ -33,6 +35,9 @@ type Result struct {
 	Status    string
 	TCPPing   time.Duration
 	Latency   time.Duration
+	Jitter    time.Duration
+	Attempts  int
+	Successes int
 	SpeedMbps float64
 	Err       string
 }
@@ -42,6 +47,8 @@ type Options struct {
 	Timeout       time.Duration
 	SpeedBytes    int64
 	TargetURL     string
+	Targets       []string
+	Attempts      int
 	Speed         speed.Target
 	SpeedSecond   *speed.Target
 	Progress      func(phase string, done, total int)
@@ -54,6 +61,12 @@ func DefaultOptions() Options {
 		Timeout:    8 * time.Second,
 		SpeedBytes: 15 << 20,
 		TargetURL:  DefaultTargetURL,
+		Targets: []string{
+			DefaultTargetURL,
+			"https://www.cloudflare.com/cdn-cgi/trace",
+			"https://www.wikipedia.org/",
+		},
+		Attempts: 5,
 		Speed:      speed.Target{URL: fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", int64(15<<20)), Label: "cloudflare"},
 	}
 }
@@ -100,7 +113,7 @@ func Run(nodes []node.Node, opts Options) []Result {
 	if err != nil {
 		out := make([]Result, len(nodes))
 		for i, n := range nodes {
-			out[i] = deadResult(n, err)
+			out[i] = Result{Node: n, Status: StatusUnsupported, Err: "Xray initialization failed"}
 		}
 		return out
 	}
@@ -120,6 +133,8 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 	}
 	jobs := make(chan job)
 	var wg sync.WaitGroup
+	pc := &progressCounter{fn: opts.Progress, phase: "availability", total: len(nodes)}
+	pc.start()
 
 	wave := opts.WaveSize
 	if wave < 1 {
@@ -137,30 +152,28 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 				}
 				addr, stop, err := j.eng.Start(n)
 				if err != nil {
-					results[j.idx] = deadResult(nodes[j.idx], err)
+					r.Status, r.Err = StatusDead, err.Error()
+					if n.Rejection != "" {
+						r.Status, r.Err = StatusUnsupported, n.Rejection
+						if n.Rejection == "DNS resolution failed" || n.Rejection == "DNS timeout" {
+							r.Status = StatusDead
+						}
+					}
+					if errors.Is(err, engine.ErrBlocked) {
+						r.Status = StatusBlocked
+					}
+					results[j.idx] = r
+					pc.tick()
 					continue
 				}
-				status, latency, perr := probe(addr, opts.TargetURL)
+				sampleAvailability(&r, addr, opts, probe)
 				stop()
-				r.Latency = latency
-				if perr != nil {
-					r.Err = "HTTPS probe failed"
-				}
-				if perr == nil && status >= 200 && status < 300 {
-					r.Status = StatusAlive
-				} else {
-					r.Status = StatusDead
-					if r.Err == "" && status != 0 {
-						r.Err = fmt.Sprintf("unexpected status %d", status)
-					}
-				}
 				results[j.idx] = r
+				pc.tick()
 			}
 		}()
 	}
 
-	pc := &progressCounter{fn: opts.Progress, phase: "availability", total: len(nodes)}
-	pc.start()
 	for i, n := range nodes {
 		eng, err := find(n)
 		if err != nil {
@@ -169,7 +182,6 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 			continue
 		}
 		jobs <- job{idx: i, eng: eng}
-		pc.tick()
 	}
 	close(jobs)
 	wg.Wait()
@@ -179,7 +191,7 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 func speedPhaseWith(results []Result, opts Options, find findFunc, download downloadFunc) {
 	aliveCount := 0
 	for _, r := range results {
-		if r.Status == StatusAlive {
+		if r.Status == StatusAlive || r.Status == StatusUnstable {
 			aliveCount++
 		}
 	}
@@ -194,7 +206,7 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 	pc.start()
 	for i := range results {
 		r := &results[i]
-		if r.Status != StatusAlive {
+		if r.Status != StatusAlive && r.Status != StatusUnstable {
 			continue
 		}
 		eng, err := find(r.Node)
@@ -220,7 +232,11 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 		if derr == nil && measurement.elapsed > 0 && sampleBytes > 0 {
 			r.SpeedMbps = float64(sampleBytes) * 8 / measurement.elapsed.Seconds() / 1e6
 		} else if derr != nil {
-			r.Err = "speed test failed"
+			if r.Err == "" {
+				r.Err = "speed test failed"
+			} else {
+				r.Err += "; speed failed"
+			}
 		}
 		pc.tick()
 	}
@@ -285,7 +301,7 @@ func Rank(results []Result) []Result {
 	out := make([]Result, len(results))
 	copy(out, results)
 	sorted := make([]Result, 0, len(out))
-	for _, s := range []string{StatusAlive, StatusDead, StatusUnsupported} {
+	for _, s := range []string{StatusAlive, StatusUnstable, StatusDead, StatusUnsupported, StatusBlocked} {
 		group := make([]Result, 0)
 		for _, r := range out {
 			if r.Status == s {
@@ -300,7 +316,16 @@ func Rank(results []Result) []Result {
 
 func sortGroup(group []Result) {
 	slices.SortStableFunc(group, func(a, b Result) int {
-		return cmp.Compare(b.SpeedMbps, a.SpeedMbps)
+		if n := cmp.Compare(b.Successes, a.Successes); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(b.SpeedMbps, a.SpeedMbps); n != 0 {
+			return n
+		}
+		if n := cmp.Compare(a.Latency, b.Latency); n != 0 {
+			return n
+		}
+		return cmp.Compare(a.Jitter, b.Jitter)
 	})
 }
 
@@ -350,7 +375,7 @@ func probeTunnel(timeout time.Duration) probeFunc {
 			return 0, latency, err
 		}
 		defer resp.Body.Close()
-		_, _ = io.Copy(io.Discard, io.LimitReader(resp.Body, 1<<20))
+		// Measuring the headers is sufficient. Close the body without downloading it.
 		return resp.StatusCode, latency, nil
 	}
 }

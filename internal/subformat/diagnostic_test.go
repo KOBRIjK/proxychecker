@@ -110,12 +110,13 @@ func TestExtractProfile(t *testing.T) {
 	for _, bad := range []string{
 		strings.Replace(profile, `"tlsSettings":{`, `"tlsSettings":{"allowInsecure":true,`, 1),
 		strings.Replace(profile, `"tls"`, `"none"`, 1),
-		strings.Replace(flat, `"raw"`, `"xhttp"`, 1),
 		strings.Replace(flat, `"protocol"`, `"proxySettings":{"tag":"other"},"protocol"`, 1),
-		"{PRIVATE",
 	} {
-		_, err := parseBody([]byte(bad))
-		require.ErrorIs(t, err, jsonFormat)
-		require.NotContains(t, Describe(err), "PRIVATE")
+		nodes, err := parseBody([]byte(bad))
+		require.NoError(t, err)
+		require.Len(t, nodes, 1)
+		require.NotEmpty(t, nodes[0].Rejection)
+		require.NotContains(t, nodes[0].Rejection, "PRIVATE")
+		require.True(t, nodes[0].Blocked)
 	}
 }

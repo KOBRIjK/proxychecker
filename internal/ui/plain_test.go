@@ -24,11 +24,11 @@ func TestRenderPlainTable(t *testing.T) {
 	RenderPlain(&sb, results)
 
 	expected := strings.Join([]string{
-		"SERVER TCP PING SPEED STATUS",
-		"de-fast-01 21ms 42ms 87.3 Mbps ALIVE",
-		"us-west-2 - 118ms 31.9 Mbps ALIVE",
-		"old-broken - - - DEAD (connection refused)",
-		"mystery - - - UNSUPPORTED (unsupported protocol: amnezia)",
+		"SERVER TCP MEDIAN JITTER SUCCESS SPEED STATUS",
+		"de-fast-01 21ms 42ms - - 87.3 Mbps ALIVE",
+		"us-west-2 - 118ms - - 31.9 Mbps ALIVE",
+		"old-broken - - - - - DEAD (connection refused)",
+		"mystery - - - - - UNSUPPORTED (unsupported protocol: amnezia)",
 	}, "\n")
 	got := normalize(sb.String())
 	assert.Equal(t, expected, got)

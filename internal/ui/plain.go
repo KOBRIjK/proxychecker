@@ -3,40 +3,45 @@ package ui
 import (
 	"fmt"
 	"io"
+	"strings"
 	"text/tabwriter"
+	"time"
 
 	"github.com/KOBRIjK/proxychecker/internal/node"
 	"github.com/KOBRIjK/proxychecker/internal/runner"
 )
 
+func duration(d time.Duration, measured bool) string {
+	if !measured {
+		return "-"
+	}
+	return fmt.Sprintf("%dms", d.Milliseconds())
+}
+
+func fields(r runner.Result) (tcp, ping, jitter, success, speed, status string) {
+	tcp = duration(r.TCPPing, r.TCPPing > 0)
+	ping = duration(r.Latency, r.Latency > 0)
+	jitter = duration(r.Jitter, r.Successes >= 2)
+	success, speed = "-", "-"
+	if r.Attempts > 0 {
+		success = fmt.Sprintf("%d%% (%d/%d)", r.SuccessRate(), r.Successes, r.Attempts)
+	}
+	if r.SpeedMbps > 0 {
+		speed = fmt.Sprintf("%.1f Mbps", r.SpeedMbps)
+	}
+	status = strings.ToUpper(r.Status)
+	if r.Err != "" {
+		status += " (" + node.Display(r.Err) + ")"
+	}
+	return
+}
+
 func RenderPlain(w io.Writer, results []runner.Result) {
 	tw := tabwriter.NewWriter(w, 0, 4, 3, ' ', 0)
-	fmt.Fprintln(tw, "SERVER\tTCP\tPING\tSPEED\tSTATUS")
+	fmt.Fprintln(tw, "SERVER\tTCP\tMEDIAN\tJITTER\tSUCCESS\tSPEED\tSTATUS")
 	for _, r := range results {
-		tcp := "-"
-		if r.TCPPing > 0 {
-			tcp = fmt.Sprintf("%dms", r.TCPPing.Milliseconds())
-		}
-		ping := "-"
-		if r.Latency > 0 {
-			ping = fmt.Sprintf("%dms", r.Latency.Milliseconds())
-		}
-		speed := "-"
-		if r.SpeedMbps > 0 {
-			speed = fmt.Sprintf("%.1f Mbps", r.SpeedMbps)
-		}
-		status := "DEAD"
-		switch r.Status {
-		case runner.StatusAlive:
-			status = "ALIVE"
-		case runner.StatusUnsupported:
-			status = "UNSUPPORTED"
-		}
-		detail := ""
-		if r.Status != runner.StatusAlive && r.Err != "" {
-			detail = fmt.Sprintf(" (%s)", truncate(node.Display(r.Err), 60))
-		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", node.Display(r.Node.Name), tcp, ping, speed, status, detail)
+		tcp, ping, jitter, success, speed, status := fields(r)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", node.Display(r.Node.Name), tcp, ping, jitter, success, speed, status)
 	}
 	tw.Flush()
 }

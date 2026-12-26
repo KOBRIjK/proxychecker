@@ -63,24 +63,32 @@ type profileOut struct {
 			Path    string
 			Headers struct{ Host string }
 		}
-		GRPCSettings struct{ ServiceName string }
+		GRPCSettings      struct{ ServiceName string }
+		XHTTPSettings     json.RawMessage
+		SplitHTTPSettings json.RawMessage
 	}
 }
 
 func (o *profileOut) extract(label string) (node.Node, bool) {
 	s, t := o.Settings, o.StreamSettings
-	if o.Protocol != "vless" || len(o.ProxySettings) != 0 || t.Sockopt.DialerProxy != "" {
+	if o.Protocol != "vless" {
 		return node.Node{}, false
+	}
+	reject := func(reason string, blocked bool) (node.Node, bool) {
+		return node.Node{Name: node.Display(label), Protocol: "vless", Rejection: reason, Blocked: blocked}, true
+	}
+	if len(o.ProxySettings) != 0 || t.Sockopt.DialerProxy != "" {
+		return reject("custom proxy chain", true)
 	}
 	if len(s.Vnext) != 0 {
 		if len(s.Vnext) != 1 || len(s.Vnext[0].Users) != 1 || s.Address != "" || s.ID != "" {
-			return node.Node{}, false
+			return reject("unsupported VLESS endpoint list", false)
 		}
 		v := s.Vnext[0]
 		s.Address, s.Port, s.account = v.Address, v.Port, v.Users[0]
 	}
 	if s.ID == "" || s.Address == "" || s.Port < 1 || s.Port > 65535 {
-		return node.Node{}, false
+		return reject("invalid VLESS endpoint", false)
 	}
 	p := map[string]string{
 		"address": s.Address, "port": strconv.Itoa(s.Port), "uuid": s.ID,
@@ -90,7 +98,7 @@ func (o *profileOut) extract(label string) (node.Node, bool) {
 	case "tls":
 		cfg := t.TLSSettings
 		if cfg.AllowInsecure || len(cfg.PinnedPeerCertSha256) > 0 || len(cfg.Certificates) > 0 {
-			return node.Node{}, false
+			return reject("custom or insecure TLS certificate settings", true)
 		}
 		p["sni"], p["fp"] = cfg.ServerName, cfg.Fingerprint
 	case "reality":
@@ -101,7 +109,7 @@ func (o *profileOut) extract(label string) (node.Node, bool) {
 		}
 		p["sid"], p["spx"] = cfg.ShortID, cfg.SpiderX
 	default:
-		return node.Node{}, false
+		return reject("TLS or REALITY required", true)
 	}
 	switch t.Network {
 	case "ws":
@@ -109,17 +117,58 @@ func (o *profileOut) extract(label string) (node.Node, bool) {
 		if p["host"] == "" {
 			p["host"] = t.WSSettings.Headers.Host
 		}
+	case "xhttp", "splithttp":
+		raw := t.XHTTPSettings
+		if len(raw) == 0 {
+			raw = t.SplitHTTPSettings
+		}
+		if len(raw) > 0 {
+			var fields map[string]json.RawMessage
+			if json.Unmarshal(raw, &fields) != nil || fields == nil {
+				return reject("invalid XHTTP settings", false)
+			}
+			extra := map[string]json.RawMessage{}
+			for key, value := range fields {
+				switch key {
+				case "host", "path", "mode":
+					var v string
+					if json.Unmarshal(value, &v) != nil {
+						return reject("invalid XHTTP fields", false)
+					}
+					p[key] = v
+				case "noGRPCHeader", "noSSEHeader", "xPaddingBytes":
+					extra[key] = value
+				case "extra":
+					var nested map[string]json.RawMessage
+					if json.Unmarshal(value, &nested) != nil || nested == nil {
+						return reject("invalid XHTTP extra", false)
+					}
+					for k, v := range nested {
+						if k != "noGRPCHeader" && k != "noSSEHeader" && k != "xPaddingBytes" {
+							return reject("unsupported XHTTP extra option", false)
+						}
+						extra[k] = v
+					}
+				default:
+					return reject("unsupported XHTTP custom settings", false)
+				}
+			}
+			if len(extra) > 0 {
+				data, _ := json.Marshal(extra)
+				p["extra"] = string(data)
+			}
+		}
 	case "grpc":
 		p["serviceName"] = t.GRPCSettings.ServiceName
 	case "", "raw", "tcp":
 	default:
-		return node.Node{}, false
+		return reject("unsupported transport", false)
 	}
 	total := 0
 	for _, val := range p {
 		total += len(val)
 		if total > MaxLink || strings.ContainsAny(val, "\x00\r\n") {
-			return node.Node{}, false
+			return reject("oversized or invalid configuration", true)
 		}
 	}
 	if label = node.Display(label); label == "" {

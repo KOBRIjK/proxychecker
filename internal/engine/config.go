@@ -3,7 +3,6 @@ package engine
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"strconv"
 	"strings"
 
@@ -48,6 +47,7 @@ type streamSettings struct {
 	Security        string           `json:"security,omitempty"`
 	TLSSettings     *tlsSettings     `json:"tlsSettings,omitempty"`
 	RealitySettings *realitySettings `json:"realitySettings,omitempty"`
+	XHTTPSettings   *node.XHTTPSettings `json:"xhttpSettings,omitempty"`
 	WSSettings      *wsSettings      `json:"wsSettings,omitempty"`
 	GRPCCettings    *grpcSettings    `json:"grpcSettings,omitempty"`
 	TCPSettings     *tcpSettings     `json:"tcpSettings,omitempty"`
@@ -93,7 +93,7 @@ func BuildOutbound(n node.Node) (outbound, error) {
 	}
 	port, err := strconv.Atoi(portStr)
 	if err != nil || port <= 0 || port > 65535 {
-		return outbound{}, fmt.Errorf("bad port %q", portStr)
+		return outbound{}, errors.New("bad port")
 	}
 
 	out := outbound{
@@ -104,15 +104,18 @@ func BuildOutbound(n node.Node) (outbound, error) {
 		switch strings.ToLower(key) {
 		case "allowinsecure", "insecure", "skipcertverify", "skip-cert-verify":
 			if val != "0" && !strings.EqualFold(val, "false") {
-				return outbound{}, errors.New("insecure TLS options rejected")
+				return outbound{}, blockedConfig("insecure TLS options rejected")
 			}
 		}
 		if strings.ContainsAny(val, "\r\n\x00") {
-			return outbound{}, errors.New("invalid characters in node")
+			return outbound{}, blockedConfig("invalid characters in node")
 		}
 	}
-	if strings.EqualFold(p["fp"], "unsafe") || (p["encryption"] != "" && p["encryption"] != "none") {
-		return outbound{}, errors.New("unsupported encryption or fingerprint")
+	if strings.EqualFold(p["fp"], "unsafe") {
+		return outbound{}, blockedConfig("unsafe TLS fingerprint")
+	}
+	if p["encryption"] != "" && p["encryption"] != "none" {
+		return outbound{}, errors.New("unsupported VLESS encryption")
 	}
 	if p["sni"] != "" {
 		if _, err := safe.Host(p["sni"]); err != nil {
@@ -127,6 +130,13 @@ func BuildOutbound(n node.Node) (outbound, error) {
 		if ht := p["headerType"]; ht != "" && ht != "none" {
 			stream.TCPSettings = &tcpSettings{Header: &tcpHeader{Type: ht}}
 		}
+	case "xhttp", "splithttp":
+		x, err := node.ParseXHTTP(p)
+		if err != nil {
+			return outbound{}, err
+		}
+		stream.Network = "xhttp"
+		stream.XHTTPSettings = x
 	case "ws":
 		stream.Network = "ws"
 		ws := &wsSettings{}
@@ -141,12 +151,12 @@ func BuildOutbound(n node.Node) (outbound, error) {
 		stream.Network = "grpc"
 		stream.GRPCCettings = &grpcSettings{ServiceName: p["serviceName"]}
 	default:
-		return outbound{}, fmt.Errorf("unsupported transport %q", p["type"])
+		return outbound{}, errors.New("unsupported transport")
 	}
 
 	switch p["security"] {
 	case "", "none":
-		return outbound{}, errors.New("unsupported security: TLS or REALITY required")
+		return outbound{}, blockedConfig("unsupported security: TLS or REALITY required")
 	case "tls":
 		stream.Security = "tls"
 		stream.TLSSettings = &tlsSettings{
@@ -173,7 +183,7 @@ func BuildOutbound(n node.Node) (outbound, error) {
 			SpiderX:     p["spx"],
 		}
 	default:
-		return outbound{}, fmt.Errorf("unsupported security %q", p["security"])
+		return outbound{}, errors.New("unsupported security")
 	}
 	out.StreamSettings = stream
 	return out, nil

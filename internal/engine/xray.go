@@ -31,7 +31,13 @@ func (p *Pool) Close() { _ = p.core.Close() }
 func (p *Pool) Start(n node.Node) (Tunnel, func(), error) {
 	tag := p.tags[n.Index]
 	if tag == "" {
-		return Tunnel{}, nil, errors.New("node rejected by policy or invalid configuration")
+		if n.Rejection != "" {
+			if n.Blocked {
+				return Tunnel{}, nil, blockedConfig(n.Rejection)
+			}
+			return Tunnel{}, nil, errors.New(n.Rejection)
+		}
+		return Tunnel{}, nil, errors.New("Xray outbound unavailable")
 	}
 	return p.tunnel(tag), func() {}, nil
 }
@@ -54,8 +60,17 @@ func (p *Pool) tunnel(tag string) Tunnel {
 // original hostname for certificate verification after DNS resolution.
 func prepare(n node.Node, index int, timeout time.Duration) (node.Node, *xcore.OutboundHandlerConfig) {
 	rejected := node.Node{Index: index, Name: n.Name, Protocol: n.Protocol}
+	if n.Rejection != "" {
+		rejected.Rejection, rejected.Blocked = n.Rejection, n.Blocked
+		return rejected, nil
+	}
+	if n.Protocol != "vless" {
+		rejected.Rejection = "unsupported protocol"
+		return rejected, nil
+	}
 	out, err := BuildOutbound(n)
-	if err != nil || n.Protocol != "vless" {
+	if err != nil {
+		rejected.Rejection, rejected.Blocked = err.Error(), errors.Is(err, ErrBlocked)
 		return rejected, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
@@ -63,6 +78,16 @@ func prepare(n node.Node, index int, timeout time.Duration) (node.Node, *xcore.O
 	host := out.Settings.Address
 	ip, err := safe.Resolve(ctx, host)
 	if err != nil {
+		switch {
+		case errors.Is(err, safe.ErrNonPublic):
+			rejected.Rejection, rejected.Blocked = "non-public endpoint (check VPN/TUN DNS)", true
+		case errors.Is(err, safe.ErrDNS):
+			rejected.Rejection = "DNS resolution failed"
+		case errors.Is(err, context.DeadlineExceeded):
+			rejected.Rejection = "DNS timeout"
+		default:
+			rejected.Rejection = "invalid endpoint"
+		}
 		return rejected, nil
 	}
 	out.Settings.Address = ip
@@ -72,10 +97,13 @@ func prepare(n node.Node, index int, timeout time.Duration) (node.Node, *xcore.O
 	out.Tag = fmt.Sprintf("node-%d", index)
 	data, err := buildInstanceJSON(out)
 	if err != nil {
+		rejected.Rejection = "cannot encode outbound"
 		return rejected, nil
 	}
 	cfg, err := serial.LoadJSONConfig(bytes.NewReader(data))
 	if err != nil || len(cfg.Outbound) != 1 || len(cfg.Inbound) != 0 {
+		// Xray errors may contain credentials. Never display them.
+		rejected.Rejection = "Xray rejected outbound fields (UUID, TLS/REALITY, flow)"
 		return rejected, nil
 	}
 	n.Index = index
@@ -116,6 +144,9 @@ func Open(input []node.Node, wave int, timeout time.Duration) (*Pool, []node.Nod
 			p.tags[i] = h.Tag
 		} else {
 			nodes[i].Params = nil
+			if nodes[i].Rejection == "" {
+				nodes[i].Rejection = "Xray could not initialize outbound"
+			}
 		}
 	}
 	if err := inst.Start(); err != nil {
