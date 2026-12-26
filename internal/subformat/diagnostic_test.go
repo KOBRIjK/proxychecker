@@ -120,3 +120,18 @@ func TestExtractProfile(t *testing.T) {
 		require.True(t, nodes[0].Blocked)
 	}
 }
+
+func TestXHTTPProfileImport(t *testing.T) {
+	const input = `{"remarks":"XHTTP","outbounds":[{"protocol":"vless","settings":{"address":"example.org","port":443,"id":"PRIVATE"},"streamSettings":{"network":"xhttp","security":"tls","xhttpSettings":{"host":"example.org","path":"/x","mode":"stream-up","extra":{"noGRPCHeader":true}}}}]}`
+	nodes, err := parseBody([]byte(input))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	require.Empty(t, nodes[0].Rejection)
+	require.Equal(t, "xhttp", nodes[0].Params["type"])
+	require.Equal(t, "/x", nodes[0].Params["path"])
+	nodes, err = parseBody([]byte(strings.Replace(input, `"noGRPCHeader":true`, `"downloadSettings":{"address":"127.0.0.1"}`, 1)))
+	require.NoError(t, err)
+	require.Len(t, nodes, 1)
+	require.NotEmpty(t, nodes[0].Rejection)
+	require.Empty(t, nodes[0].Params)
+}

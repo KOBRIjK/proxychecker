@@ -67,7 +67,7 @@ func DefaultOptions() Options {
 			"https://www.wikipedia.org/",
 		},
 		Attempts: 5,
-		Speed:      speed.Target{URL: fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", int64(15<<20)), Label: "cloudflare"},
+		Speed:    speed.Target{URL: fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", int64(15<<20)), Label: "cloudflare"},
 	}
 }
 
@@ -316,7 +316,7 @@ func Rank(results []Result) []Result {
 
 func sortGroup(group []Result) {
 	slices.SortStableFunc(group, func(a, b Result) int {
-		if n := cmp.Compare(b.Successes, a.Successes); n != 0 {
+		if n := cmp.Compare(b.SuccessRate(), a.SuccessRate()); n != 0 {
 			return n
 		}
 		if n := cmp.Compare(b.SpeedMbps, a.SpeedMbps); n != 0 {

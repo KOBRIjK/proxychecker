@@ -7,10 +7,7 @@ go mod download
 go mod verify
 go mod tidy -diff
 gofmt -d cmd internal
-gofmt -w cmd internal
-echo BEGIN_FORMAT
-git diff -- cmd internal | gzip -n | base64
-echo END_FORMAT
+test -z "$(gofmt -l cmd internal)"
 go vet ./...
 go test -timeout 90s -count=1 -v ./...
 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -show verbose ./cmd/proxychecker

@@ -1,6 +1,8 @@
 package engine
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"strconv"
@@ -43,14 +45,14 @@ type vlessSettings struct {
 }
 
 type streamSettings struct {
-	Network         string           `json:"network"`
-	Security        string           `json:"security,omitempty"`
-	TLSSettings     *tlsSettings     `json:"tlsSettings,omitempty"`
-	RealitySettings *realitySettings `json:"realitySettings,omitempty"`
+	Network         string              `json:"network"`
+	Security        string              `json:"security,omitempty"`
+	TLSSettings     *tlsSettings        `json:"tlsSettings,omitempty"`
+	RealitySettings *realitySettings    `json:"realitySettings,omitempty"`
 	XHTTPSettings   *node.XHTTPSettings `json:"xhttpSettings,omitempty"`
-	WSSettings      *wsSettings      `json:"wsSettings,omitempty"`
-	GRPCCettings    *grpcSettings    `json:"grpcSettings,omitempty"`
-	TCPSettings     *tcpSettings     `json:"tcpSettings,omitempty"`
+	WSSettings      *wsSettings         `json:"wsSettings,omitempty"`
+	GRPCCettings    *grpcSettings       `json:"grpcSettings,omitempty"`
+	TCPSettings     *tcpSettings        `json:"tcpSettings,omitempty"`
 }
 
 type tlsSettings struct {
@@ -114,6 +116,9 @@ func BuildOutbound(n node.Node) (outbound, error) {
 	if strings.EqualFold(p["fp"], "unsafe") {
 		return outbound{}, blockedConfig("unsafe TLS fingerprint")
 	}
+	if p["flow"] != "" && p["flow"] != "xtls-rprx-vision" && p["flow"] != "xtls-rprx-vision-udp443" {
+		return outbound{}, errors.New("unsupported VLESS flow")
+	}
 	if p["encryption"] != "" && p["encryption"] != "none" {
 		return outbound{}, errors.New("unsupported VLESS encryption")
 	}
@@ -167,8 +172,17 @@ func BuildOutbound(n node.Node) (outbound, error) {
 		if p["pbk"] == "" {
 			return outbound{}, errors.New("reality requires pbk (public key)")
 		}
-		if p["sni"] == "" || (p["spx"] != "" && (!strings.HasPrefix(p["spx"], "/") || strings.ContainsAny(p["spx"], "?#%"))) {
-			return outbound{}, errors.New("invalid REALITY settings")
+		if p["sni"] == "" {
+			return outbound{}, errors.New("REALITY requires SNI")
+		}
+		if key, err := base64.RawURLEncoding.DecodeString(p["pbk"]); err != nil || len(key) != 32 {
+			return outbound{}, errors.New("invalid REALITY public key")
+		}
+		if sid, err := hex.DecodeString(p["sid"]); err != nil || len(sid) > 8 {
+			return outbound{}, errors.New("invalid REALITY short ID")
+		}
+		if p["spx"] != "" && (!strings.HasPrefix(p["spx"], "/") || strings.ContainsAny(p["spx"], "?#%")) {
+			return outbound{}, errors.New("unsupported REALITY spider path")
 		}
 		stream.Security = "reality"
 		fp := p["fp"]

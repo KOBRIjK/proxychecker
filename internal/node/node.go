@@ -6,12 +6,12 @@ import (
 )
 
 type Node struct {
-	Index    int
-	Name     string
-	Protocol string
-	Params   map[string]string
+	Index     int
+	Name      string
+	Protocol  string
+	Params    map[string]string
 	Rejection string
-	Blocked bool
+	Blocked   bool
 }
 
 // Display keeps untrusted server labels on one bounded terminal line.
