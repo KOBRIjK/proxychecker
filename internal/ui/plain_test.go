@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/biohedge/proxychecker/internal/node"
-	"github.com/biohedge/proxychecker/internal/runner"
+	"github.com/KOBRIjK/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/runner"
 	"github.com/stretchr/testify/assert"
 )
 

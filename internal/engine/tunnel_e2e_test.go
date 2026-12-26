@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/biohedge/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/node"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	xcore "github.com/xtls/xray-core/core"

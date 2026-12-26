@@ -5,7 +5,7 @@ import (
 	"io"
 	"text/tabwriter"
 
-	"github.com/biohedge/proxychecker/internal/runner"
+	"github.com/KOBRIjK/proxychecker/internal/runner"
 )
 
 func RenderPlain(w io.Writer, results []runner.Result) {

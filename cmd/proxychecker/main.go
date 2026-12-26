@@ -6,11 +6,11 @@ import (
 	"os"
 	"time"
 
-	"github.com/biohedge/proxychecker/internal/node"
-	"github.com/biohedge/proxychecker/internal/runner"
-	"github.com/biohedge/proxychecker/internal/speed"
-	"github.com/biohedge/proxychecker/internal/subformat"
-	"github.com/biohedge/proxychecker/internal/ui"
+	"github.com/KOBRIjK/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/runner"
+	"github.com/KOBRIjK/proxychecker/internal/speed"
+	"github.com/KOBRIjK/proxychecker/internal/subformat"
+	"github.com/KOBRIjK/proxychecker/internal/ui"
 	tea "github.com/charmbracelet/bubbletea"
 	"golang.org/x/term"
 )

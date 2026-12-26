@@ -12,9 +12,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/biohedge/proxychecker/internal/engine"
-	"github.com/biohedge/proxychecker/internal/node"
-	"github.com/biohedge/proxychecker/internal/speed"
+	"github.com/KOBRIjK/proxychecker/internal/engine"
+	"github.com/KOBRIjK/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/speed"
 	"golang.org/x/net/proxy"
 )
 

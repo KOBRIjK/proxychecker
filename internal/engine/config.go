@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"strconv"
 
-	"github.com/biohedge/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/node"
 )
 
 type instanceConfig struct {

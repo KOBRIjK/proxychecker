@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/biohedge/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/node"
 	xcore "github.com/xtls/xray-core/core"
 	"github.com/xtls/xray-core/infra/conf/serial"
 	_ "github.com/xtls/xray-core/main/distro/all"

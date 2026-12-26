@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/biohedge/proxychecker/internal/engine"
-	"github.com/biohedge/proxychecker/internal/node"
-	"github.com/biohedge/proxychecker/internal/speed"
+	"github.com/KOBRIjK/proxychecker/internal/engine"
+	"github.com/KOBRIjK/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/speed"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )

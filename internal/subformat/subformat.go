@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/biohedge/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/node"
 )
 
 type Format interface {
