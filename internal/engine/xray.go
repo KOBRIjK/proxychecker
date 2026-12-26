@@ -103,7 +103,7 @@ func prepare(n node.Node, index int, timeout time.Duration) (node.Node, *xcore.O
 	cfg, err := serial.LoadJSONConfig(bytes.NewReader(data))
 	if err != nil || len(cfg.Outbound) != 1 || len(cfg.Inbound) != 0 {
 		// Xray errors may contain credentials. Never display them.
-		rejected.Rejection = "Xray rejected outbound fields (UUID, TLS/REALITY, flow)"
+		rejected.Rejection = "Xray rejected outbound fields (UUID, TLS/REALITY, flow, encryption)"
 		return rejected, nil
 	}
 	n.Index = index

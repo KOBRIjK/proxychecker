@@ -25,7 +25,36 @@ jobs:
         run: bash ci.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ProxyChecker-0.3.2-Windows-x64
+          name: ProxyChecker-0.3.3-Windows-x64
           path: dist/
           if-no-files-found: error
           retention-days: 30
+  release-033:
+    needs: verify
+    if: github.repository == 'KOBRIjK/proxychecker' && github.ref == 'refs/heads/master' && github.event_name == 'push'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: ProxyChecker-0.3.3-Windows-x64
+          path: dist
+      - name: Publish verified Windows x64 release once
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          repo=KOBRIjK/proxychecker
+          if gh release view v0.3.3 --repo "$repo" >/dev/null 2>&1; then
+            exit 0
+          fi
+          (cd dist && sha256sum --check --strict SHA256SUMS.txt)
+          name=ProxyChecker-0.3.3-Windows-x64.zip
+          (cd dist && zip -q "../$name" ProxyChecker.exe SHA256SUMS.txt README.md Check-Servers.cmd Check-Speed.cmd)
+          digest="$(sha256sum "$name" | cut -d' ' -f1)"
+          printf '%s  %s\n' "$digest" "$name" > "$name.sha256"
+          printf '%s\n\n%s\n\n%s\n' 'Windows x64: independent Telegram Web and YouTube Web throughput, 15 HTTPS checks, HTTP/transport diagnostics, bounded VLESS encryption, stability ranking and optional CSV. Web asset speeds are not MTProto or video streaming speeds. Unsigned executable.' "CI: https://github.com/$repo/actions/runs/$GITHUB_RUN_ID" "SHA-256 ZIP: $digest" > notes.txt
+          gh release create v0.3.3 "$name" "$name.sha256" --repo "$repo" --target "$GITHUB_SHA" --title 'ProxyChecker 0.3.3 — Windows x64' --notes-file notes.txt

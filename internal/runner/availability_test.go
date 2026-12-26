@@ -22,13 +22,13 @@ func TestFiveAvailabilityProbes(t *testing.T) {
 		}
 		return 204, time.Duration(i*10) * time.Millisecond, nil
 	})
-	require.Equal(t, 5, i)
-	require.Equal(t, 5, r.Attempts)
-	require.Equal(t, 4, r.Successes)
-	require.Equal(t, 80, r.SuccessRate())
+	require.Equal(t, 15, i)
+	require.Equal(t, 15, r.Attempts)
+	require.Equal(t, 14, r.Successes)
+	require.Equal(t, 93, r.SuccessRate())
 	require.Equal(t, StatusUnstable, r.Status)
-	require.Equal(t, 35*time.Millisecond, r.Latency)
-	require.Equal(t, 40*time.Millisecond/3, r.Jitter)
+	require.Equal(t, 85*time.Millisecond, r.Latency)
+	require.Equal(t, 30*time.Millisecond, r.Jitter)
 }
 
 func TestRankByReliability(t *testing.T) {
@@ -44,4 +44,20 @@ func TestRankByReliability(t *testing.T) {
 	require.Equal(t, "unstable-reliable", got[1].Node.Name)
 	require.Equal(t, "unstable-fast", got[2].Node.Name)
 	require.Equal(t, "blocked", got[3].Node.Name)
+}
+
+func TestHTTPDenialSeparateFromTunnel(t *testing.T) {
+	r := Result{}
+	sampleAvailability(&r, engine.Tunnel{}, Options{Attempts: 5, Targets: []string{"a", "b"}}, func(_ engine.Tunnel, target string) (int, time.Duration, error) {
+		if target == "a" {
+			return 204, 10*time.Millisecond, nil
+		}
+		return 403, 100*time.Millisecond, nil
+	})
+	require.Equal(t, 10, r.Successes)
+	require.Equal(t, 5, r.HTTPGood)
+	require.Equal(t, StatusAlive, r.Status)
+	require.Contains(t, r.Err, "HTTP 403")
+	require.Zero(t, r.Jitter)
+	require.Equal(t, 8, r.JitterPairs)
 }

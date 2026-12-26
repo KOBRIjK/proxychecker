@@ -55,6 +55,8 @@ func run(interactive bool) int {
 	flags.SetOutput(io.Discard) // Never echo malformed flags or secrets.
 	wave := flags.Int("wave-size", 6, "parallel availability checks (1-16)")
 	mb := flags.Int("speed-mb", 3, "MiB per live node, 0 to skip, maximum 100")
+	services := flags.Bool("service-speed", true, "measure official Telegram and YouTube web assets (up to 3 MiB each)")
+	csvPath := flags.String("csv", "", "optional results CSV file (must not already exist)")
 	timeout := flags.Duration("timeout", 8*time.Second, "per request timeout (1s to 60s)")
 	provider := flags.String("speed-provider", "cloudflare", "cloudflare, speedtest or url")
 	region := flags.String("speed-region", "", "Ookla region filter")
@@ -109,6 +111,7 @@ func run(interactive bool) int {
 	}
 	opts := runner.DefaultOptions()
 	opts.WaveSize, opts.Timeout, opts.SpeedBytes = *wave, *timeout, int64(*mb)<<20
+	opts.ServiceSpeed = *services
 	if opts.SpeedBytes > 0 {
 		req := speed.Request{Region: *region, ServerID: *server, URL: *target, Bytes: opts.SpeedBytes}
 		opts.Speed, err = prov.Resolve(req)
@@ -125,9 +128,28 @@ func run(interactive bool) int {
 			return 1
 		}
 		fmt.Println(ui.FinalTable(results))
+		return saveCSV(*csvPath, results)
+	}
+	results := runner.Run(nodes, opts)
+	ui.RenderPlain(os.Stdout, results)
+	return saveCSV(*csvPath, results)
+}
+
+func saveCSV(path string, results []runner.Result) int {
+	if path == "" {
 		return 0
 	}
-	ui.RenderPlain(os.Stdout, runner.Run(nodes, opts))
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Cannot create CSV (existing file is never overwritten).")
+		return 1
+	}
+	err = ui.RenderCSV(f, results)
+	closeErr := f.Close()
+	if err != nil || closeErr != nil {
+		fmt.Fprintln(os.Stderr, "CSV write failed.")
+		return 1
+	}
 	return 0
 }
 

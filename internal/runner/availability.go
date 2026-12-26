@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/KOBRIjK/proxychecker/internal/engine"
@@ -17,39 +19,78 @@ func sampleAvailability(r *Result, tunnel engine.Tunnel, opts Options, probe pro
 	if len(targets) == 0 {
 		targets = []string{opts.TargetURL}
 	}
-	r.Attempts = max(1, min(opts.Attempts, 5))
+	repeats := max(1, min(opts.Attempts, 5))
+	r.Attempts = repeats * len(targets)
 	times := make([]time.Duration, 0, r.Attempts)
+	previous := make([]time.Duration, len(targets))
 	var variation time.Duration
-	for i := range r.Attempts {
-		code, elapsed, err := probe(tunnel, targets[i%len(targets)])
-		if err != nil {
-			r.Err = probeFailure(err)
-		} else if code < 200 || code >= 300 {
-			r.Err = fmt.Sprintf("unexpected status %d", code)
-		} else {
-			elapsed = max(elapsed, time.Nanosecond)
-			if len(times) > 0 {
-				diff := elapsed - times[len(times)-1]
-				if diff < 0 {
-					diff = -diff
+	var notes []string
+	for range repeats {
+		for j, target := range targets {
+			code, elapsed, err := probe(tunnel, target)
+			var note string
+			switch {
+			case err != nil:
+				note = probeFailure(err)
+				previous[j] = 0
+			case code < 200 || code > 599:
+				note = fmt.Sprintf("unexpected status %d", code)
+				previous[j] = 0
+			default:
+				// A validated HTTPS response proves tunnel connectivity even when
+				// the service declines the HTTP request. Track 2xx separately.
+				r.Successes++
+				if code < 300 {
+					r.HTTPGood++
+				} else {
+					note = fmt.Sprintf("HTTP %d", code)
 				}
-				variation += diff
+				elapsed = max(elapsed, time.Nanosecond)
+				if previous[j] > 0 {
+					diff := elapsed - previous[j]
+					if diff < 0 {
+						diff = -diff
+					}
+					variation += diff
+					r.JitterPairs++
+				}
+				previous[j] = elapsed
+				times = append(times, elapsed)
 			}
-			times = append(times, elapsed)
+			if note != "" {
+				u, _ := url.Parse(target)
+				host := ""
+				if u != nil {
+					switch u.Hostname() {
+					case "www.gstatic.com":
+						host = "Google: "
+					case "www.cloudflare.com":
+						host = "Cloudflare: "
+					case "www.wikipedia.org":
+						host = "Wikipedia: "
+					}
+				}
+				note = host + note
+				if !slices.Contains(notes, note) {
+					notes = append(notes, note)
+				}
+			}
 		}
 	}
-	r.Successes = len(times)
-	if r.Successes == 0 {
+	r.Err = strings.Join(notes, "; ")
+	switch {
+	case r.Successes == 0:
 		r.Status = StatusDead
-		return
-	}
-	if r.Successes == r.Attempts {
-		r.Status, r.Err = StatusAlive, ""
-	} else {
+	case r.Successes == r.Attempts && r.HTTPGood > 0:
+		r.Status = StatusAlive
+	default:
 		r.Status = StatusUnstable
 	}
-	if len(times) > 1 {
-		r.Jitter = variation / time.Duration(len(times)-1)
+	if len(times) == 0 {
+		return
+	}
+	if r.JitterPairs > 0 {
+		r.Jitter = variation / time.Duration(r.JitterPairs)
 	}
 	slices.Sort(times)
 	m := len(times) / 2

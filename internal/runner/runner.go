@@ -31,15 +31,19 @@ const (
 )
 
 type Result struct {
-	Node      node.Node
-	Status    string
-	TCPPing   time.Duration
-	Latency   time.Duration
-	Jitter    time.Duration
-	Attempts  int
-	Successes int
-	SpeedMbps float64
-	Err       string
+	Node        node.Node
+	Status      string
+	TCPPing     time.Duration
+	Latency     time.Duration
+	Jitter      time.Duration
+	JitterPairs int
+	Attempts    int
+	Successes   int
+	HTTPGood    int
+	SpeedMbps   float64
+	Telegram    ServiceResult
+	YouTube     ServiceResult
+	Err         string
 }
 
 type Options struct {
@@ -51,6 +55,7 @@ type Options struct {
 	Attempts      int
 	Speed         speed.Target
 	SpeedSecond   *speed.Target
+	ServiceSpeed  bool
 	Progress      func(phase string, done, total int)
 	OnSpeedDetail func(nodeName string, doneBytes, totalBytes int64, mbps float64)
 }
@@ -66,8 +71,9 @@ func DefaultOptions() Options {
 			"https://www.cloudflare.com/cdn-cgi/trace",
 			"https://www.wikipedia.org/",
 		},
-		Attempts: 5,
-		Speed:    speed.Target{URL: fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", int64(15<<20)), Label: "cloudflare"},
+		Attempts:     5,
+		ServiceSpeed: true,
+		Speed:        speed.Target{URL: fmt.Sprintf("https://speed.cloudflare.com/__down?bytes=%d", int64(15<<20)), Label: "cloudflare"},
 	}
 }
 
@@ -191,7 +197,7 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 func speedPhaseWith(results []Result, opts Options, find findFunc, download downloadFunc) {
 	aliveCount := 0
 	for _, r := range results {
-		if r.Status == StatusAlive || r.Status == StatusUnstable {
+		if r.Status == StatusAlive || r.Status == StatusUnstable || (opts.ServiceSpeed && r.Attempts > 0) {
 			aliveCount++
 		}
 	}
@@ -206,7 +212,7 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 	pc.start()
 	for i := range results {
 		r := &results[i]
-		if r.Status != StatusAlive && r.Status != StatusUnstable {
+		if r.Status != StatusAlive && r.Status != StatusUnstable && !(opts.ServiceSpeed && r.Attempts > 0) {
 			continue
 		}
 		eng, err := find(r.Node)
@@ -221,23 +227,29 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 			pc.tick()
 			continue
 		}
-		hook := speedDetailHook(r.Node.Name, opts.SpeedBytes, opts.OnSpeedDetail)
-		measurement, derr := measureSpeedWith(download, addr, opts, hook)
-		stop()
-		reportSpeedDetail(opts.OnSpeedDetail, r.Node.Name, measurement.bytes, opts.SpeedBytes, 0)
-		sampleBytes := measurement.sampleBytes
-		if sampleBytes == 0 {
-			sampleBytes = measurement.bytes
-		}
-		if derr == nil && measurement.elapsed > 0 && sampleBytes > 0 {
-			r.SpeedMbps = float64(sampleBytes) * 8 / measurement.elapsed.Seconds() / 1e6
-		} else if derr != nil {
-			if r.Err == "" {
-				r.Err = "speed test failed"
-			} else {
-				r.Err += "; speed failed"
+		if r.Status == StatusAlive || r.Status == StatusUnstable {
+			hook := speedDetailHook(r.Node.Name, opts.SpeedBytes, opts.OnSpeedDetail)
+			measurement, derr := measureSpeedWith(download, addr, opts, hook)
+			reportSpeedDetail(opts.OnSpeedDetail, r.Node.Name, measurement.bytes, opts.SpeedBytes, 0)
+			sampleBytes := measurement.sampleBytes
+			if sampleBytes == 0 {
+				sampleBytes = measurement.bytes
+			}
+			if derr == nil && measurement.elapsed > 0 && sampleBytes > 0 {
+				r.SpeedMbps = float64(sampleBytes) * 8 / measurement.elapsed.Seconds() / 1e6
+			} else if derr != nil {
+				if r.Err == "" {
+					r.Err = "speed test failed"
+				} else {
+					r.Err += "; speed failed"
+				}
 			}
 		}
+		if opts.ServiceSpeed {
+			r.Telegram = measureService(addr, opts.Timeout, opts.SpeedBytes, "Telegram")
+			r.YouTube = measureService(addr, opts.Timeout, opts.SpeedBytes, "YouTube")
+		}
+		stop()
 		pc.tick()
 	}
 }
@@ -319,13 +331,13 @@ func sortGroup(group []Result) {
 		if n := cmp.Compare(b.SuccessRate(), a.SuccessRate()); n != 0 {
 			return n
 		}
-		if n := cmp.Compare(b.SpeedMbps, a.SpeedMbps); n != 0 {
-			return n
-		}
 		if n := cmp.Compare(a.Latency, b.Latency); n != 0 {
 			return n
 		}
-		return cmp.Compare(a.Jitter, b.Jitter)
+		if n := cmp.Compare(a.Jitter, b.Jitter); n != 0 {
+			return n
+		}
+		return cmp.Compare(b.SpeedMbps, a.SpeedMbps)
 	})
 }
 

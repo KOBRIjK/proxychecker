@@ -13,7 +13,7 @@ go test -timeout 90s -count=1 -v ./...
 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -show verbose ./cmd/proxychecker
 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan=package ./cmd/proxychecker
 mkdir -p dist
-go build -mod=readonly -trimpath -buildvcs=false -ldflags "-s -w -X main.version=0.3.2-win.${GITHUB_SHA:0:12}" -o dist/ProxyChecker.exe ./cmd/proxychecker
+go build -mod=readonly -trimpath -buildvcs=false -ldflags "-s -w -X main.version=0.3.3-win.${GITHUB_SHA:0:12}" -o dist/ProxyChecker.exe ./cmd/proxychecker
 go version -m dist/ProxyChecker.exe
 dist/ProxyChecker.exe -version
 # Smoke checks use synthetic data only. No credentials or external endpoints.
@@ -28,4 +28,5 @@ grep -F '[ADDRESS]' deny.log
 if grep -q 'private-token' deny.log; then exit 1; fi
 cp README.md dist/
 printf '@echo off\r\n"%%~dp0ProxyChecker.exe" -follow-same-origin -speed-mb 0\r\npause\r\n' > dist/Check-Servers.cmd
+printf '@echo off\r\n"%%~dp0ProxyChecker.exe" -follow-same-origin\r\npause\r\n' > dist/Check-Speed.cmd
 (cd dist && sha256sum ProxyChecker.exe | tee SHA256SUMS.txt)

@@ -75,8 +75,8 @@ func TestAvailabilityVerdictsAndIsolation(t *testing.T) {
 	results := availabilityWith(nodes, Options{WaveSize: 8}, find, probe)
 	require.Len(t, results, 5)
 	assert.Equal(t, StatusAlive, results[0].Status)
-	assert.Equal(t, StatusDead, results[1].Status)
-	assert.Contains(t, results[1].Err, "unexpected status 500")
+	assert.Equal(t, StatusUnstable, results[1].Status)
+	assert.Contains(t, results[1].Err, "HTTP 500")
 	assert.Equal(t, StatusDead, results[2].Status)
 	assert.Equal(t, StatusDead, results[3].Status)
 	assert.Contains(t, results[3].Err, "port busy")
@@ -419,4 +419,10 @@ func TestRankAllDeadKeepsInputOrder(t *testing.T) {
 func TestNoDirectFallback(t *testing.T) {
 	_, _, err := tunnelClient(engine.Tunnel{}, time.Second, time.Second)
 	require.Error(t, err)
+}
+
+func TestRankPrefersLatencyAndJitter(t *testing.T) {
+	a := Result{Node: mkNode("fast"), Status: StatusAlive, Latency: 200*time.Millisecond, Jitter: 100*time.Millisecond, SpeedMbps: 200}
+	b := Result{Node: mkNode("stable"), Status: StatusAlive, Latency: 100*time.Millisecond, Jitter: 10*time.Millisecond, SpeedMbps: 10}
+	require.Equal(t, "stable", Rank([]Result{a, b})[0].Node.Name)
 }

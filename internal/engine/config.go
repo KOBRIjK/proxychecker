@@ -119,9 +119,11 @@ func BuildOutbound(n node.Node) (outbound, error) {
 	if p["flow"] != "" && p["flow"] != "xtls-rprx-vision" && p["flow"] != "xtls-rprx-vision-udp443" {
 		return outbound{}, errors.New("unsupported VLESS flow")
 	}
-	if p["encryption"] != "" && p["encryption"] != "none" {
-		return outbound{}, errors.New("unsupported VLESS encryption")
+	encryption, err := validateEncryption(p["encryption"])
+	if err != nil {
+		return outbound{}, err
 	}
+	out.Settings.Encryption = encryption
 	if p["sni"] != "" {
 		if _, err := safe.Host(p["sni"]); err != nil {
 			return outbound{}, errors.New("invalid server name")
