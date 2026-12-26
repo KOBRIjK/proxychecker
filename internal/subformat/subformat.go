@@ -3,7 +3,6 @@ package subformat
 import (
 	"encoding/base64"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -35,81 +34,106 @@ func Resolve(inputs []string) ([]node.Node, error) {
 func resolve(inputs []string, client *http.Client) ([]node.Node, error) {
 	var out []node.Node
 	for _, in := range inputs {
+		in = clean(in)
 		if len(in) > MaxLink || len(out) >= MaxNodes {
-			return nil, errors.New("input exceeds limits")
+			return nil, limit
 		}
-		if isLink(in) {
+		if strings.HasPrefix(strings.ToLower(in), "happ://crypt") {
+			return nil, encrypted
+		}
+		if strings.HasPrefix(strings.ToLower(in), "happ://add/") {
+			in = in[len("happ://add/"):]
+			if s := strings.ToLower(in); strings.HasPrefix(s, "https%3a%2f%2f") || strings.HasPrefix(s, "https:%2f%2f") {
+				var err error
+				if in, err = url.PathUnescape(in); err != nil {
+					return nil, badLink
+				}
+			}
+		}
+		if strings.HasPrefix(strings.ToLower(in), "vless://") {
 			n, err := ParseVlessLink(in)
 			if err != nil {
-				return nil, err
+				return nil, badNode
 			}
 			out = append(out, n)
 			continue
 		}
 		body, err := fetch(client, in)
 		if err != nil {
-			return nil, errors.New("cannot load subscription over HTTPS, check URL and connection")
+			return nil, err
 		}
 		ns, err := parseBody(body)
 		if err != nil {
 			return nil, err
 		}
 		if len(ns)+len(out) > MaxNodes {
-			return nil, errors.New("too many servers")
+			return nil, limit
 		}
 		out = append(out, ns...)
 	}
 	if len(out) == 0 {
-		return nil, errors.New("no servers found")
+		return nil, empty
 	}
 	return out, nil
 }
 
-func parseBody(body []byte) ([]node.Node, error) {
-	names := make([]string, 0, len(All))
-	for _, f := range All {
-		names = append(names, f.Name())
-		if !f.Detect(body) {
-			continue
-		}
-		nodes, err := f.Parse(body)
-		if err != nil {
-			return nil, err
-		}
-		if len(nodes) == 0 {
-			return nil, errors.New("subscription returned no parsable servers")
-		}
-		return nodes, nil
-	}
-	return nil, fmt.Errorf("unrecognized subscription format; supported: %s", strings.Join(names, ", "))
+func clean(s string) string {
+	return strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(s), "\uFEFF"))
 }
 
-func isLink(s string) bool {
-	u, err := url.Parse(strings.TrimSpace(s))
-	return err == nil && (u.Scheme == "vless" || u.Scheme == "vmess" || u.Scheme == "ss" || u.Scheme == "trojan")
+func parseBody(body []byte) ([]node.Node, error) {
+	s := clean(string(body))
+	if !strings.Contains(s, "://") && !strings.HasPrefix(s, "{") && !strings.HasPrefix(s, "[") {
+		if decoded, ok := b64decode(strings.Join(strings.Fields(s), "")); ok {
+			s = clean(decoded)
+		}
+	}
+	switch {
+	case s == "":
+		return nil, empty
+	case strings.HasPrefix(s, "<"):
+		return nil, webpage
+	case strings.HasPrefix(s, "["), strings.HasPrefix(s, "{"):
+		return parseProfiles([]byte(s))
+	case strings.HasPrefix(strings.ToLower(s), "happ://crypt"):
+		return nil, encrypted
+	}
+	return parseLines(s)
 }
 
 func fetch(client *http.Client, rawURL string) ([]byte, error) {
+	// A subscription can carry a local display label after #. Do not send it.
+	rawURL, _, _ = strings.Cut(rawURL, "#")
 	if !safe.HTTPS(rawURL) {
-		return nil, errors.New("expected an HTTPS subscription")
+		return nil, badLink
 	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
-		return nil, err
+		return nil, badLink
 	}
-	req.Header.Set("User-Agent", "proxychecker/0.1")
+	req.Header.Set("User-Agent", "ProxyChecker/0.3.1 (VLESS)")
+	req.Header.Set("Accept", "text/plain, application/octet-stream, application/json;q=0.9")
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		return nil, networkNotice(err, connection)
 	}
 	defer resp.Body.Close()
+	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		if to, err := resp.Location(); err == nil && sameOrigin(&http.Request{URL: to}, req) && resp.Request != nil && resp.Request.Response == nil {
+			return nil, sameHost
+		}
+		return nil, redirect
+	}
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
+		return nil, httpNotice(resp.StatusCode)
 	}
 	const maxBody = 2 << 20
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
-	if err != nil || len(body) > maxBody {
-		return nil, errors.New("invalid subscription response")
+	if err != nil {
+		return nil, networkNotice(err, readFailure)
+	}
+	if len(body) > maxBody {
+		return nil, large
 	}
 	return body, nil
 }
@@ -120,7 +144,7 @@ func (ClassicVlessBase64) Name() string { return "classic-base64-vless" }
 
 func (ClassicVlessBase64) Detect(body []byte) bool {
 	for _, line := range decodeLines(body) {
-		if strings.HasPrefix(line, "vless://") {
+		if strings.HasPrefix(strings.ToLower(clean(line)), "vless://") {
 			return true
 		}
 	}
@@ -128,25 +152,41 @@ func (ClassicVlessBase64) Detect(body []byte) bool {
 }
 
 func (ClassicVlessBase64) Parse(body []byte) ([]node.Node, error) {
+	return parseLines(strings.Join(decodeLines(body), "\n"))
+}
+
+func parseLines(s string) ([]node.Node, error) {
 	var nodes []node.Node
-	for _, line := range decodeLines(body) {
+	var malformed bool
+	for line := range strings.SplitSeq(strings.ReplaceAll(s, "\r", "\n"), "\n") {
+		line = clean(line)
+		if !strings.HasPrefix(strings.ToLower(line), "vless://") {
+			continue
+		}
+		if len(line) > MaxLink {
+			return nil, limit
+		}
 		n, err := ParseVlessLink(line)
 		if err != nil {
+			malformed = true
 			continue
 		}
 		if len(nodes) >= MaxNodes {
-			return nil, errors.New("subscription exceeds 256 servers")
+			return nil, limit
 		}
 		nodes = append(nodes, n)
 	}
 	if len(nodes) == 0 {
-		return nil, errors.New("no parsable vless links found")
+		if malformed {
+			return nil, badNode
+		}
+		return nil, other
 	}
 	return nodes, nil
 }
 
 func decodeLines(body []byte) []string {
-	s := strings.TrimSpace(string(body))
+	s := clean(string(body))
 	if !strings.Contains(s, "://") {
 		s = strings.Join(strings.Fields(s), "")
 		if dec, ok := b64decode(s); ok {
@@ -187,7 +227,7 @@ func ParseVlessLink(raw string) (node.Node, error) {
 		return node.Node{}, errors.New("missing address or port")
 	}
 	if pn, err := strconv.Atoi(port); err != nil || pn < 1 || pn > 65535 {
-		return node.Node{}, fmt.Errorf("bad port %q", port)
+		return node.Node{}, errors.New("bad port")
 	}
 	query, err := url.ParseQuery(u.RawQuery)
 	if err != nil {

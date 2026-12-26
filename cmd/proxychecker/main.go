@@ -26,7 +26,7 @@ func main() {
 	interactive := term.IsTerminal(int(os.Stdin.Fd()))
 	code := run(interactive)
 	if interactive && len(os.Args) == 1 {
-		fmt.Fprint(os.Stderr, "\nPress Enter to close.")
+		fmt.Fprint(os.Stderr, "\nНажмите Enter для выхода.")
 		_, _ = bufio.NewReader(os.Stdin).ReadString('\n')
 	}
 	os.Exit(code)
@@ -36,7 +36,7 @@ func readInput(interactive bool) (string, error) {
 	var data []byte
 	var err error
 	if interactive {
-		fmt.Fprint(os.Stderr, "Paste HTTPS subscription or vless:// link (hidden), then press Enter: ")
+		fmt.Fprint(os.Stderr, "Вставьте HTTPS-подписку или ссылку VLESS и нажмите Enter (ввод скрыт) > ")
 		data, err = term.ReadPassword(int(os.Stdin.Fd()))
 		fmt.Fprintln(os.Stderr)
 	} else {
@@ -61,6 +61,8 @@ func run(interactive bool) int {
 	server := flags.String("speed-server", "", "Ookla server ID")
 	target := flags.String("speed-url", "", "public HTTPS download, no secrets")
 	backup := flags.String("speed-fallback-url", speed.OVHSecondaryURL, "public HTTPS backup, no secrets")
+	diagnose := flags.Bool("diagnose", false, "check subscription only, without contacting any nodes or printing their names")
+	follow := flags.Bool("follow-same-origin", false, "allow up to three HTTPS redirects within the original host and port")
 	showVersion := flags.Bool("version", false, "show version")
 	flags.Usage = func() {}
 	err := flags.Parse(os.Args[1:])
@@ -96,10 +98,14 @@ func run(interactive bool) int {
 		fmt.Fprintln(os.Stderr, err)
 		return 2
 	}
-	nodes, err := subformat.Resolve([]string{raw})
+	nodes, err := subformat.Read(raw, *follow)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "Cannot read subscription. Check HTTPS, VLESS format and size limits.")
+		fmt.Fprintln(os.Stderr, subformat.Describe(err))
 		return 1
+	}
+	if *diagnose {
+		fmt.Fprintf(os.Stdout, "[OK] Прочитано записей VLESS: %d. Соединения с узлами не проверялись.\n", len(nodes))
+		return 0
 	}
 	opts := runner.DefaultOptions()
 	opts.WaveSize, opts.Timeout, opts.SpeedBytes = *wave, *timeout, int64(*mb)<<20

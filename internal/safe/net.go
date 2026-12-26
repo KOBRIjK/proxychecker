@@ -15,6 +15,8 @@ import (
 )
 
 var errEndpoint = errors.New("invalid or non-public endpoint")
+var ErrDNS = errors.New("DNS resolution failed")
+var ErrNonPublic = errors.New("non-public endpoint")
 
 func Host(h string) (string, error) {
 	if ip, err := netip.ParseAddr(h); err == nil && ip.Zone() == "" {
@@ -71,12 +73,15 @@ func Resolve(ctx context.Context, h string) (string, error) {
 	}
 	addrs, err := net.DefaultResolver.LookupNetIP(ctx, "ip", name)
 	if err != nil || len(addrs) == 0 {
-		return "", errEndpoint
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return "", ErrDNS
 	}
 	var pick string
 	for _, ip := range addrs {
 		if !Public(ip) {
-			return "", errEndpoint
+			return "", ErrNonPublic
 		}
 		if pick == "" || ip.Unmap().Is4() {
 			pick = ip.Unmap().String()

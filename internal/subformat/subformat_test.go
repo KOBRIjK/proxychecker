@@ -102,13 +102,14 @@ func TestClassicFormatSkipsGarbageLines(t *testing.T) {
 	require.Len(t, nodes, 2)
 }
 
-func TestUnrecognizedBodyFailsWithSupportedFormats(t *testing.T) {
+func TestUnrecognizedBodyFailsWithSafeFormatHint(t *testing.T) {
 	t.Parallel()
 
 	_, err := parseBody([]byte(`{"some": "json"}`))
 	require.Error(t, err)
-	assert.Contains(t, err.Error(), "unrecognized subscription format")
-	assert.Contains(t, err.Error(), "classic-base64-vless")
+	assert.ErrorIs(t, err, jsonFormat)
+	_, err = parseBody([]byte("not a supported subscription"))
+	assert.ErrorIs(t, err, other)
 }
 
 func TestEmptySubscriptionFails(t *testing.T) {
