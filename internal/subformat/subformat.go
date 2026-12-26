@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/KOBRIjK/proxychecker/internal/node"
+	"github.com/KOBRIjK/proxychecker/internal/safe"
 )
 
 type Format interface {
@@ -24,24 +25,37 @@ var All = []Format{ClassicVlessBase64{}}
 
 const fetchTimeout = 15 * time.Second
 
+const MaxNodes = 256
+const MaxLink = 8192
+
 func Resolve(inputs []string) ([]node.Node, error) {
+	return resolve(inputs, safe.Client(fetchTimeout))
+}
+
+func resolve(inputs []string, client *http.Client) ([]node.Node, error) {
 	var out []node.Node
 	for _, in := range inputs {
+		if len(in) > MaxLink || len(out) >= MaxNodes {
+			return nil, errors.New("input exceeds limits")
+		}
 		if isLink(in) {
 			n, err := ParseVlessLink(in)
 			if err != nil {
-				return nil, fmt.Errorf("%s: %w", in, err)
+				return nil, err
 			}
 			out = append(out, n)
 			continue
 		}
-		body, err := fetch(in)
+		body, err := fetch(client, in)
 		if err != nil {
-			return nil, fmt.Errorf("failed to fetch %s: %w", in, err)
+			return nil, errors.New("cannot load subscription over HTTPS, check URL and connection")
 		}
 		ns, err := parseBody(body)
 		if err != nil {
-			return nil, fmt.Errorf("%s: %w", in, err)
+			return nil, err
+		}
+		if len(ns)+len(out) > MaxNodes {
+			return nil, errors.New("too many servers")
 		}
 		out = append(out, ns...)
 	}
@@ -75,13 +89,15 @@ func isLink(s string) bool {
 	return err == nil && (u.Scheme == "vless" || u.Scheme == "vmess" || u.Scheme == "ss" || u.Scheme == "trojan")
 }
 
-func fetch(rawURL string) ([]byte, error) {
+func fetch(client *http.Client, rawURL string) ([]byte, error) {
+	if !safe.HTTPS(rawURL) {
+		return nil, errors.New("expected an HTTPS subscription")
+	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "proxychecker/0.1")
-	client := &http.Client{Timeout: fetchTimeout}
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, err
@@ -90,7 +106,12 @@ func fetch(rawURL string) ([]byte, error) {
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("unexpected status %d", resp.StatusCode)
 	}
-	return io.ReadAll(io.LimitReader(resp.Body, 10<<20))
+	const maxBody = 2 << 20
+	body, err := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
+	if err != nil || len(body) > maxBody {
+		return nil, errors.New("invalid subscription response")
+	}
+	return body, nil
 }
 
 type ClassicVlessBase64 struct{}
@@ -112,6 +133,9 @@ func (ClassicVlessBase64) Parse(body []byte) ([]node.Node, error) {
 		n, err := ParseVlessLink(line)
 		if err != nil {
 			continue
+		}
+		if len(nodes) >= MaxNodes {
+			return nil, errors.New("subscription exceeds 256 servers")
 		}
 		nodes = append(nodes, n)
 	}
@@ -147,6 +171,9 @@ func b64decode(s string) (string, bool) {
 }
 
 func ParseVlessLink(raw string) (node.Node, error) {
+	if len(raw) > MaxLink {
+		return node.Node{}, errors.New("link too long")
+	}
 	u, err := url.Parse(strings.TrimSpace(raw))
 	if err != nil || u.Scheme != "vless" {
 		return node.Node{}, errors.New("not a vless link")
@@ -159,11 +186,18 @@ func ParseVlessLink(raw string) (node.Node, error) {
 	if host == "" || port == "" {
 		return node.Node{}, errors.New("missing address or port")
 	}
-	if _, err := strconv.Atoi(port); err != nil {
+	if pn, err := strconv.Atoi(port); err != nil || pn < 1 || pn > 65535 {
 		return node.Node{}, fmt.Errorf("bad port %q", port)
 	}
-	params := make(map[string]string, len(u.Query())+3)
-	for k, v := range u.Query() {
+	query, err := url.ParseQuery(u.RawQuery)
+	if err != nil {
+		return node.Node{}, errors.New("invalid link parameters")
+	}
+	params := make(map[string]string, len(query)+3)
+	for k, v := range query {
+		if len(v) != 1 {
+			return node.Node{}, errors.New("duplicate link parameter")
+		}
 		if len(v) > 0 {
 			params[k] = v[0]
 		}
@@ -171,9 +205,9 @@ func ParseVlessLink(raw string) (node.Node, error) {
 	params["uuid"] = u.User.Username()
 	params["address"] = host
 	params["port"] = port
-	name := u.Fragment
+	name := node.Display(u.Fragment)
 	if name == "" {
-		name = host
+		name = node.Display(host)
 	}
 	return node.Node{Name: name, Protocol: "vless", Params: params}, nil
 }

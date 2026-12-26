@@ -47,15 +47,14 @@ func TestBuildOutboundRealityVision(t *testing.T) {
 	assert.JSONEq(t, `{
 	  "protocol": "vless",
 	  "settings": {
-	    "vnext": [{
+	    
 	      "address": "example.com",
 	      "port": 443,
-	      "users": [{
+	      
 	        "id": "8f1e2f61-e722-4b91-8003-5c6d663745b2",
 	        "encryption": "none",
 	        "flow": "xtls-rprx-vision"
-	      }]
-	    }]
+	      
 	  },
 	  "streamSettings": {
 	    "network": "tcp",
@@ -78,17 +77,16 @@ func TestBuildOutboundWSTLS(t *testing.T) {
 	assert.JSONEq(t, `{
 	  "protocol": "vless",
 	  "settings": {
-	    "vnext": [{
+	    
 	      "address": "example.com",
 	      "port": 443,
-	      "users": [{"id": "8f1e2f61-e722-4b91-8003-5c6d663745b2", "encryption": "none"}]
-	    }]
+	      "id": "8f1e2f61-e722-4b91-8003-5c6d663745b2", "encryption": "none"
 	  },
 	  "streamSettings": {
 	    "network": "ws",
 	    "security": "tls",
 	    "tlsSettings": {"serverName": "sni.example.com"},
-	    "wsSettings": {"path": "/ws", "headers": {"Host": "ws.example.com"}}
+	    "wsSettings": {"path": "/ws", "host": "ws.example.com"}
 	  }
 	}`, got)
 }
@@ -100,11 +98,10 @@ func TestBuildOutboundGRPCTLS(t *testing.T) {
 	assert.JSONEq(t, `{
 	  "protocol": "vless",
 	  "settings": {
-	    "vnext": [{
+	    
 	      "address": "example.com",
 	      "port": 443,
-	      "users": [{"id": "8f1e2f61-e722-4b91-8003-5c6d663745b2", "encryption": "none"}]
-	    }]
+	      "id": "8f1e2f61-e722-4b91-8003-5c6d663745b2", "encryption": "none"
 	  },
 	  "streamSettings": {
 	    "network": "grpc",
@@ -139,11 +136,22 @@ func TestBuildOutboundValidation(t *testing.T) {
 func TestFindUnsupported(t *testing.T) {
 	t.Parallel()
 
-	_, err := Find(node.Node{Protocol: "amnezia"})
+	_, err := (&Pool{}).Find(node.Node{Protocol: "amnezia"})
 	assert.ErrorIs(t, err, ErrUnsupportedProtocol)
 	assert.True(t, strings.Contains(err.Error(), "amnezia"))
 
-	e, err := Find(node.Node{Protocol: "vless"})
+	e, err := (&Pool{}).Find(node.Node{Protocol: "vless"})
 	assert.NoError(t, err)
 	assert.Equal(t, "vless", e.Protocol())
+}
+
+func TestRejectDowngrade(t *testing.T) {
+	for _, n := range []node.Node{
+		params(), params("security", "none"), params("security", "tls", "allowInsecure", "1"),
+		params("security", "tls", "ALLOWINSECURE", "true"), params("security", "tls", "fp", "unsafe"),
+		params("security", "tls", "host", "host\r\n"),
+	} {
+		_, err := BuildOutbound(n)
+		require.Error(t, err)
+	}
 }

@@ -5,6 +5,7 @@ import (
 	"io"
 	"text/tabwriter"
 
+	"github.com/KOBRIjK/proxychecker/internal/node"
 	"github.com/KOBRIjK/proxychecker/internal/runner"
 )
 
@@ -33,16 +34,17 @@ func RenderPlain(w io.Writer, results []runner.Result) {
 		}
 		detail := ""
 		if r.Status != runner.StatusAlive && r.Err != "" {
-			detail = fmt.Sprintf(" (%s)", truncate(r.Err, 60))
+			detail = fmt.Sprintf(" (%s)", truncate(node.Display(r.Err), 60))
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", r.Node.Name, tcp, ping, speed, status, detail)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s%s\n", node.Display(r.Node.Name), tcp, ping, speed, status, detail)
 	}
 	tw.Flush()
 }
 
 func truncate(s string, n int) string {
-	if len(s) <= n {
+	runes := []rune(s)
+	if len(runes) <= n {
 		return s
 	}
-	return s[:n-1] + "…"
+	return string(runes[:n-1]) + "…"
 }

@@ -5,31 +5,21 @@ import (
 	"errors"
 	"fmt"
 	"strconv"
+	"strings"
+
+	"github.com/KOBRIjK/proxychecker/internal/safe"
 
 	"github.com/KOBRIjK/proxychecker/internal/node"
 )
 
 type instanceConfig struct {
 	Log       logConfig   `json:"log"`
-	Inbounds  []inbound   `json:"inbounds"`
 	Outbounds []outbound  `json:"outbounds"`
 	Routing   interface{} `json:"routing,omitempty"`
 }
 
 type logConfig struct {
 	LogLevel string `json:"loglevel"`
-}
-
-type inbound struct {
-	Listen   string          `json:"listen"`
-	Port     int             `json:"port"`
-	Protocol string          `json:"protocol"`
-	Settings inboundSettings `json:"settings"`
-}
-
-type inboundSettings struct {
-	Auth string `json:"auth"`
-	UDP  bool   `json:"udp"`
 }
 
 type outbound struct {
@@ -46,16 +36,8 @@ type muxConfig struct {
 }
 
 type vlessSettings struct {
-	Vnext []vnext `json:"vnext"`
-}
-
-type vnext struct {
-	Address string      `json:"address"`
-	Port    int         `json:"port"`
-	Users   []vlessUser `json:"users"`
-}
-
-type vlessUser struct {
+	Address string `json:"address"`
+	Port int `json:"port"`
 	ID         string `json:"id"`
 	Encryption string `json:"encryption"`
 	Flow       string `json:"flow,omitempty"`
@@ -74,7 +56,6 @@ type streamSettings struct {
 type tlsSettings struct {
 	ServerName    string `json:"serverName,omitempty"`
 	Fingerprint   string `json:"fingerprint,omitempty"`
-	AllowInsecure bool   `json:"allowInsecure,omitempty"`
 }
 
 type realitySettings struct {
@@ -87,7 +68,7 @@ type realitySettings struct {
 
 type wsSettings struct {
 	Path    string            `json:"path,omitempty"`
-	Headers map[string]string `json:"headers,omitempty"`
+	Host string `json:"host,omitempty"`
 }
 
 type grpcSettings struct {
@@ -117,22 +98,31 @@ func BuildOutbound(n node.Node) (outbound, error) {
 
 	out := outbound{
 		Protocol: "vless",
-		Settings: vlessSettings{
-			Vnext: []vnext{{
-				Address: address,
-				Port:    port,
-				Users: []vlessUser{{
-					ID:         id,
-					Encryption: "none",
-					Flow:       p["flow"],
-				}},
-			}},
-		},
+		Settings: vlessSettings{Address: address, Port: port, ID: id, Encryption: "none", Flow: p["flow"]},
+	}
+	for key, val := range p {
+		switch strings.ToLower(key) {
+		case "allowinsecure", "insecure", "skipcertverify", "skip-cert-verify":
+			if val != "0" && !strings.EqualFold(val, "false") {
+				return outbound{}, errors.New("insecure TLS options rejected")
+			}
+		}
+		if strings.ContainsAny(val, "\r\n\x00") {
+			return outbound{}, errors.New("invalid characters in node")
+		}
+	}
+	if strings.EqualFold(p["fp"], "unsafe") || (p["encryption"] != "" && p["encryption"] != "none") {
+		return outbound{}, errors.New("unsupported encryption or fingerprint")
+	}
+	if p["sni"] != "" {
+		if _, err := safe.Host(p["sni"]); err != nil {
+			return outbound{}, errors.New("invalid server name")
+		}
 	}
 
 	stream := &streamSettings{Network: "tcp"}
 	switch p["type"] {
-	case "", "tcp":
+	case "", "raw", "tcp":
 		stream.Network = "tcp"
 		if ht := p["headerType"]; ht != "" && ht != "none" {
 			stream.TCPSettings = &tcpSettings{Header: &tcpHeader{Type: ht}}
@@ -144,7 +134,7 @@ func BuildOutbound(n node.Node) (outbound, error) {
 			ws.Path = path
 		}
 		if host := p["host"]; host != "" {
-			ws.Headers = map[string]string{"Host": host}
+			ws.Host = host
 		}
 		stream.WSSettings = ws
 	case "grpc":
@@ -156,17 +146,19 @@ func BuildOutbound(n node.Node) (outbound, error) {
 
 	switch p["security"] {
 	case "", "none":
-		stream.Security = "none"
+		return outbound{}, errors.New("unsupported security: TLS or REALITY required")
 	case "tls":
 		stream.Security = "tls"
 		stream.TLSSettings = &tlsSettings{
 			ServerName:    p["sni"],
 			Fingerprint:   p["fp"],
-			AllowInsecure: p["allowInsecure"] == "1" || p["allowInsecure"] == "true",
 		}
 	case "reality":
 		if p["pbk"] == "" {
 			return outbound{}, errors.New("reality requires pbk (public key)")
+		}
+		if p["sni"] == "" || (p["spx"] != "" && (!strings.HasPrefix(p["spx"], "/") || strings.ContainsAny(p["spx"], "?#%"))) {
+			return outbound{}, errors.New("invalid REALITY settings")
 		}
 		stream.Security = "reality"
 		fp := p["fp"]
@@ -187,24 +179,9 @@ func BuildOutbound(n node.Node) (outbound, error) {
 	return out, nil
 }
 
-func buildInstanceJSON(n node.Node, socksPort int) ([]byte, error) {
-	out, err := BuildOutbound(n)
-	if err != nil {
-		return nil, err
-	}
-	cfg := instanceConfig{
+func buildInstanceJSON(out outbound) ([]byte, error) {
+	return json.Marshal(instanceConfig{
 		Log: logConfig{LogLevel: "none"},
-		Inbounds: []inbound{{
-			Listen:   "127.0.0.1",
-			Port:     socksPort,
-			Protocol: "socks",
-			Settings: inboundSettings{Auth: "noauth", UDP: false},
-		}},
 		Outbounds: []outbound{out},
-	}
-	b, err := json.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
-	return b, nil
+	})
 }

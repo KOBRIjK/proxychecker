@@ -165,11 +165,8 @@ func (m Model) View() string {
 	if m.curActive && m.results == nil {
 		b.WriteString("\n")
 		sp := dimStyle.Render(spinnerFrames[m.frame])
-		name := m.curName
-		if len(name) > 40 {
-			name = name[:39] + "…"
-		}
-		label := m.opts.Speed.Label
+		name := truncate(node.Display(m.curName), 40)
+		label := node.Display(m.opts.Speed.Label)
 		b.WriteString(fmt.Sprintf("  %s %s · %s · %.1f/%.1f MiB", sp, name, label, mib(m.curDone), mib(m.curTotal)))
 		if m.curMbps > 0 {
 			b.WriteString(speedColStyle.Render(fmt.Sprintf("  %.1f Mbps", m.curMbps)))
@@ -201,8 +198,8 @@ func (m Model) line(label string, done, total int) string {
 func FinalTable(results []runner.Result) string {
 	nameW := len("SERVER")
 	for _, r := range results {
-		if len(r.Node.Name) > nameW {
-			nameW = len(r.Node.Name)
+		if len(node.Display(r.Node.Name)) > nameW {
+			nameW = len(node.Display(r.Node.Name))
 		}
 	}
 	head := fmt.Sprintf("  %-*s  %5s  %6s  %10s  %s", nameW, "SERVER", "TCP", "PING", "SPEED", "STATUS")
@@ -222,7 +219,7 @@ func FinalTable(results []runner.Result) string {
 		if r.SpeedMbps > 0 {
 			speed = fmt.Sprintf("%.1f Mbps", r.SpeedMbps)
 		}
-		row := fmt.Sprintf("  %-*s  %5s  %6s  %10s", nameW, r.Node.Name, tcp, ping, speed)
+		row := fmt.Sprintf("  %-*s  %5s  %6s  %10s", nameW, node.Display(r.Node.Name), tcp, ping, speed)
 		switch r.Status {
 		case runner.StatusAlive:
 			b.WriteString(row +
@@ -230,7 +227,7 @@ func FinalTable(results []runner.Result) string {
 		case runner.StatusDead:
 			detail := ""
 			if r.Err != "" {
-				detail = dimStyle.Render(fmt.Sprintf(" (%s)", truncate(r.Err, 50)))
+				detail = dimStyle.Render(fmt.Sprintf(" (%s)", truncate(node.Display(r.Err), 50)))
 			}
 			b.WriteString(dimStyle.Render(row+"  DEAD") + detail + "\n")
 		default:

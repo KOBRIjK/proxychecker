@@ -15,7 +15,7 @@ import (
 	"github.com/KOBRIjK/proxychecker/internal/engine"
 	"github.com/KOBRIjK/proxychecker/internal/node"
 	"github.com/KOBRIjK/proxychecker/internal/speed"
-	"golang.org/x/net/proxy"
+	"github.com/KOBRIjK/proxychecker/internal/safe"
 )
 
 const (
@@ -58,14 +58,14 @@ func DefaultOptions() Options {
 	}
 }
 
-type probeFunc func(proxyAddr, targetURL string) (status int, latency time.Duration, err error)
+type probeFunc func(tunnel engine.Tunnel, targetURL string) (status int, latency time.Duration, err error)
 type downloadResult struct {
 	bytes       int64
 	sampleBytes int64
 	elapsed     time.Duration
 }
 
-type downloadFunc func(proxyAddr, url string, maxBytes int64, onBytes func(n int64)) (downloadResult, error)
+type downloadFunc func(tunnel engine.Tunnel, url string, maxBytes int64, onBytes func(n int64)) (downloadResult, error)
 type findFunc func(n node.Node) (engine.Engine, error)
 
 type progressCounter struct {
@@ -95,17 +95,20 @@ func (p *progressCounter) tick() {
 	p.fn(p.phase, p.done, p.total)
 }
 
-func Availability(nodes []node.Node, opts Options) []Result {
-	return availabilityWith(nodes, opts, engine.Find, probeThroughSOCKS(opts.Timeout))
-}
-
-func SpeedPhase(results []Result, opts Options) {
-	speedPhaseWith(results, opts, engine.Find, downloadThroughSOCKS(opts.Timeout))
-}
-
 func Run(nodes []node.Node, opts Options) []Result {
-	results := Availability(nodes, opts)
-	SpeedPhase(results, opts)
+	pool, prepared, err := engine.Open(nodes, opts.WaveSize, opts.Timeout)
+	if err != nil {
+		out := make([]Result, len(nodes))
+		for i, n := range nodes {
+			out[i] = deadResult(n, err)
+		}
+		return out
+	}
+	defer pool.Close()
+	results := availabilityWith(prepared, opts, pool.Find, probeTunnel(opts.Timeout))
+	if opts.SpeedBytes > 0 {
+		speedPhaseWith(results, opts, pool.Find, downloadTunnel(opts.Timeout))
+	}
 	return Rank(results)
 }
 
@@ -141,9 +144,9 @@ func availabilityWith(nodes []node.Node, opts Options, find findFunc, probe prob
 				stop()
 				r.Latency = latency
 				if perr != nil {
-					r.Err = perr.Error()
+					r.Err = "HTTPS probe failed"
 				}
-				if status >= 200 && status < 300 {
+				if perr == nil && status >= 200 && status < 300 {
 					r.Status = StatusAlive
 				} else {
 					r.Status = StatusDead
@@ -217,17 +220,17 @@ func speedPhaseWith(results []Result, opts Options, find findFunc, download down
 		if derr == nil && measurement.elapsed > 0 && sampleBytes > 0 {
 			r.SpeedMbps = float64(sampleBytes) * 8 / measurement.elapsed.Seconds() / 1e6
 		} else if derr != nil {
-			r.Err = derr.Error()
+			r.Err = "speed test failed"
 		}
 		pc.tick()
 	}
 }
 
-func measureSpeed(download downloadFunc, addr string, opts Options) (downloadResult, error) {
+func measureSpeed(download downloadFunc, addr engine.Tunnel, opts Options) (downloadResult, error) {
 	return measureSpeedWith(download, addr, opts, nil)
 }
 
-func measureSpeedWith(download downloadFunc, addr string, opts Options, onBytes func(n int64)) (downloadResult, error) {
+func measureSpeedWith(download downloadFunc, addr engine.Tunnel, opts Options, onBytes func(n int64)) (downloadResult, error) {
 	result, err := download(addr, opts.Speed.URL, opts.SpeedBytes, onBytes)
 	if err != nil && result.bytes == 0 && opts.SpeedSecond != nil {
 		result, err = download(addr, opts.SpeedSecond.URL, opts.SpeedBytes, onBytes)
@@ -323,9 +326,9 @@ func deadResult(n node.Node, err error) Result {
 	return Result{Node: n, Status: StatusDead, Err: err.Error()}
 }
 
-func probeThroughSOCKS(timeout time.Duration) probeFunc {
-	return func(proxyAddr, targetURL string) (int, time.Duration, error) {
-		client, cleanup, err := socksClient(proxyAddr, timeout)
+func probeTunnel(timeout time.Duration) probeFunc {
+	return func(tunnel engine.Tunnel, targetURL string) (int, time.Duration, error) {
+		client, cleanup, err := tunnelClient(tunnel, timeout, timeout)
 		if err != nil {
 			return 0, 0, err
 		}
@@ -334,6 +337,9 @@ func probeThroughSOCKS(timeout time.Duration) probeFunc {
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(context.Background(), timeout)
 		defer cancel()
+		if !safe.HTTPS(targetURL) {
+			return 0, 0, errors.New("HTTPS probe required")
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, targetURL, nil)
 		if err != nil {
 			return 0, 0, err
@@ -349,10 +355,10 @@ func probeThroughSOCKS(timeout time.Duration) probeFunc {
 	}
 }
 
-func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
-	return func(proxyAddr, url string, maxBytes int64, onBytes func(n int64)) (downloadResult, error) {
+func downloadTunnel(timeout time.Duration) downloadFunc {
+	return func(tunnel engine.Tunnel, url string, maxBytes int64, onBytes func(n int64)) (downloadResult, error) {
 		budget := timeout + time.Duration(maxBytes/(1<<20))*time.Second
-		client, cleanup, err := socksClientBudget(proxyAddr, timeout, budget)
+		client, cleanup, err := tunnelClient(tunnel, timeout, budget)
 		if err != nil {
 			return downloadResult{}, err
 		}
@@ -360,6 +366,9 @@ func downloadThroughSOCKS(timeout time.Duration) downloadFunc {
 
 		ctx, cancel := context.WithTimeout(context.Background(), budget)
 		defer cancel()
+		if !safe.HTTPS(url) {
+			return downloadResult{}, errors.New("HTTPS target required")
+		}
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if err != nil {
 			return downloadResult{}, err
@@ -431,26 +440,17 @@ func (p *progressReader) Read(b []byte) (int, error) {
 	return n, err
 }
 
-func socksClient(proxyAddr string, timeout time.Duration) (*http.Client, func(), error) {
-	return socksClientBudget(proxyAddr, timeout, timeout)
-}
-
-func socksClientBudget(proxyAddr string, headerTimeout, total time.Duration) (*http.Client, func(), error) {
-	dialer, err := proxy.SOCKS5("tcp", proxyAddr, nil, proxy.Direct)
-	if err != nil {
-		return nil, nil, err
-	}
-	ctxDialer, ok := dialer.(proxy.ContextDialer)
-	if !ok {
-		return nil, nil, errors.New("socks dialer does not support context")
+func tunnelClient(t engine.Tunnel, headerTimeout, total time.Duration) (*http.Client, func(), error) {
+	if t.DialContext == nil {
+		return nil, nil, errors.New("tunnel unavailable")
 	}
 	client := &http.Client{
 		Transport: &http.Transport{
-			DialContext:           ctxDialer.DialContext,
-			DisableKeepAlives:     true,
-			TLSHandshakeTimeout:   headerTimeout,
-			ResponseHeaderTimeout: headerTimeout,
+			DialContext: t.DialContext, DisableKeepAlives: true,
+			TLSHandshakeTimeout: headerTimeout, ResponseHeaderTimeout: headerTimeout,
+			MaxResponseHeaderBytes: 64 << 10, DisableCompression: true,
 		},
+		CheckRedirect: safe.NoRedirect,
 		Timeout: total,
 	}
 	return client, func() { client.CloseIdleConnections() }, nil
