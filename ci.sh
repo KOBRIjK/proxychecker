@@ -10,6 +10,7 @@ test -z "$(gofmt -l cmd internal)"
 go vet ./...
 go test -timeout 90s -count=1 -v ./...
 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -show verbose ./cmd/proxychecker
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan=package ./cmd/proxychecker
 mkdir -p dist
 go build -mod=readonly -trimpath -buildvcs=false -ldflags "-s -w -X main.version=0.3.0-win.${GITHUB_SHA:0:12}" -o dist/ProxyChecker.exe ./cmd/proxychecker
 go version -m dist/ProxyChecker.exe

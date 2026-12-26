@@ -41,6 +41,7 @@ go mod verify
 go vet ./...
 go test -count=1 ./...
 go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/proxychecker
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -scan=package ./cmd/proxychecker
 go build -mod=readonly -trimpath -buildvcs=false -o ProxyChecker.exe ./cmd/proxychecker
 ```
 

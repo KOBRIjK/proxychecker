@@ -1,4 +1,4 @@
-name: Review DTLS dependency update
+name: Windows x64
 on:
   push:
     branches: [master]
@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    runs-on: ubuntu-24.04
+    runs-on: windows-2025
     timeout-minutes: 20
     env:
       GOTOOLCHAIN: local
@@ -20,16 +20,12 @@ jobs:
         with:
           go-version: '1.27.5'
           cache: false
-      - name: Verify new lock entries against the Go checksum database
+      - name: Verify and build Windows binary
         shell: bash
-        run: |
-          set -euo pipefail
-          go get github.com/pion/dtls/v3@v3.1.16
-          go mod tidy
-          go mod verify
-          echo BEGIN_MOD
-          cat go.mod
-          echo END_MOD
-          echo BEGIN_SUM
-          cat go.sum
-          echo END_SUM
+        run: bash ci.sh
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ProxyChecker-Windows-x64
+          path: dist/
+          if-no-files-found: error
+          retention-days: 30
