@@ -47,14 +47,11 @@ func TestBuildOutboundRealityVision(t *testing.T) {
 	assert.JSONEq(t, `{
 	  "protocol": "vless",
 	  "settings": {
-	    
 	      "address": "example.com",
 	      "port": 443,
-	      
-	        "id": "8f1e2f61-e722-4b91-8003-5c6d663745b2",
-	        "encryption": "none",
-	        "flow": "xtls-rprx-vision"
-	      
+	      "id": "8f1e2f61-e722-4b91-8003-5c6d663745b2",
+	      "encryption": "none",
+	      "flow": "xtls-rprx-vision"
 	  },
 	  "streamSettings": {
 	    "network": "tcp",
@@ -77,7 +74,6 @@ func TestBuildOutboundWSTLS(t *testing.T) {
 	assert.JSONEq(t, `{
 	  "protocol": "vless",
 	  "settings": {
-	    
 	      "address": "example.com",
 	      "port": 443,
 	      "id": "8f1e2f61-e722-4b91-8003-5c6d663745b2", "encryption": "none"
@@ -98,7 +94,6 @@ func TestBuildOutboundGRPCTLS(t *testing.T) {
 	assert.JSONEq(t, `{
 	  "protocol": "vless",
 	  "settings": {
-	    
 	      "address": "example.com",
 	      "port": 443,
 	      "id": "8f1e2f61-e722-4b91-8003-5c6d663745b2", "encryption": "none"

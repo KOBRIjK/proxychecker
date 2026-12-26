@@ -36,8 +36,8 @@ type muxConfig struct {
 }
 
 type vlessSettings struct {
-	Address string `json:"address"`
-	Port int `json:"port"`
+	Address    string `json:"address"`
+	Port       int    `json:"port"`
 	ID         string `json:"id"`
 	Encryption string `json:"encryption"`
 	Flow       string `json:"flow,omitempty"`
@@ -54,8 +54,8 @@ type streamSettings struct {
 }
 
 type tlsSettings struct {
-	ServerName    string `json:"serverName,omitempty"`
-	Fingerprint   string `json:"fingerprint,omitempty"`
+	ServerName  string `json:"serverName,omitempty"`
+	Fingerprint string `json:"fingerprint,omitempty"`
 }
 
 type realitySettings struct {
@@ -67,7 +67,7 @@ type realitySettings struct {
 }
 
 type wsSettings struct {
-	Path    string            `json:"path,omitempty"`
+	Path string `json:"path,omitempty"`
 	Host string `json:"host,omitempty"`
 }
 
@@ -150,8 +150,8 @@ func BuildOutbound(n node.Node) (outbound, error) {
 	case "tls":
 		stream.Security = "tls"
 		stream.TLSSettings = &tlsSettings{
-			ServerName:    p["sni"],
-			Fingerprint:   p["fp"],
+			ServerName:  p["sni"],
+			Fingerprint: p["fp"],
 		}
 	case "reality":
 		if p["pbk"] == "" {
@@ -181,7 +181,7 @@ func BuildOutbound(n node.Node) (outbound, error) {
 
 func buildInstanceJSON(out outbound) ([]byte, error) {
 	return json.Marshal(instanceConfig{
-		Log: logConfig{LogLevel: "none"},
+		Log:       logConfig{LogLevel: "none"},
 		Outbounds: []outbound{out},
 	})
 }

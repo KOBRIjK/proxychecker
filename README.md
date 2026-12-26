@@ -1,97 +1,47 @@
-# proxychecker
+# ProxyChecker · Windows x64
 
-A CLI/TUI tool that checks VLESS proxy subscriptions: which servers are alive right now, and which one is the fastest — in a single command.
+Personal hardening fork of [biohedge/proxychecker](https://github.com/biohedge/proxychecker/tree/6d90dfc195da42610093c9966eb4949291632b3b) v0.2.1. No subscription or personal data is needed to build or test it.
 
-It parses classic base64-encoded VLESS subscription URLs (or standalone `vless://` links), establishes a **real tunnel** per server using an embedded xray-core, and judges each server by actual traffic through it — not by open ports.
+## Как проверить серверы
 
-## Features
+Распакуйте архив сборки Windows x64. Откройте PowerShell в этой папке. Для первой проверки запустите
 
-- **Availability check** — parallel waves of HTTPS probes through each tunnel; any 2xx response means alive
-- **Speed measurement** — fixed-size download through each alive tunnel, strictly sequential so results are comparable; final Mbps uses the post-warm-up body rate and interrupted transfers still produce valid numbers from received bytes
-- **TCP RTT column** — raw network round-trip to the server, separate from tunnel handshake overhead
-- **TUI progress** — live phase bars with spinner and per-server download progress (bytes + instantaneous Mbps); falls back to plain text when piped
-- **Ranked results** — fastest first, dead servers grayed out with failure reasons
-- **Pluggable speed providers** — Cloudflare (default), Ookla/speedtest.net with region/server selection, or any direct URL
-- Single static binary, no external dependencies
-
-## Install
-
-Grab a binary from [Releases](https://github.com/biohedge/proxychecker/releases), or build it yourself:
-
-```sh
-go install github.com/biohedge/proxychecker/cmd/proxychecker@latest
-# or
-make build && ./bin/proxychecker --version
+```powershell
+.\ProxyChecker.exe -speed-mb 0
 ```
 
-Requires Go 1.26+ to build.
+Вставьте HTTPS-ссылку на подписку или одну ссылку VLESS по приглашению и нажмите Enter. Ввод скрыт. Для повторной проверки с измерением скорости запустите `.\ProxyChecker.exe` без параметров или откройте файл двойным щелчком. Программа не меняет настройки Windows или Happ и не выбирает сервер в Happ. Активный системный VPN или TUN может повлиять на маршруты и результаты.
 
-## Usage
+* TCP показывает длительность установления TCP-соединения с узлом. PING измеряет получение заголовков HTTPS-ответа от www.gstatic.com/generate_204 через выбранный узел. Любой ответ 2xx считается успешным.
+* SPEED измеряется последовательно через speed.cloudflare.com. По умолчанию считывается до 3 МиБ на каждый ответивший узел. Резервный адрес при сетевой ошибке до получения данных — proof.ovh.net. 30 исправных серверов потребуют примерно 90 МиБ плюс служебный трафик. Неполные загрузки дают приблизительную оценку. ALIVE относится к проверке HTTPS и не гарантирует работу любого сайта или успешное скачивание.
+* Без аргументов окно ждёт Enter после завершения. В интерактивном тесте клавиша q прерывает проверку. При перенаправленном stdin читается одна строка до EOF. Ссылку нельзя передавать аргументом. Не вставляйте её в команду PowerShell, журнал или скриншот.
+* Дополнительные параметры доступны через `-help`. Для `-speed-url` и `-speed-fallback-url` используйте только публичный адрес загрузки HTTPS без секретов. При выборе `-speed-provider speedtest` каталог Ookla и выбор узла по TCP идут вне проверяемого туннеля. Для загрузки нужен сервер с поддержкой HTTPS.
 
-```sh
-# full check of a subscription (availability → speed → ranked table)
-proxychecker https://example.com/subscription
+## Ограничения
 
-# direct links work too
-proxychecker 'vless://uuid@host:443?type=tcp&security=reality&pbk=...&sni=...#my-server'
+Поддерживаются текстовые и Base64-подписки со строками vless://, TCP/RAW, WS и gRPC при совместимых настройках TLS или REALITY. В смешанной подписке прочие протоколы пропускаются. JSON-профили, XHTTP и зашифрованные ссылки Happ не поддерживаются. Для REALITY нужны SNI и публичный ключ. Используйте подписку доверенного провайдера.
 
-# larger payload, tighter timeout, single-threaded waves
-proxychecker -speed-mb 100 -timeout 5s -wave-size 1 <sub-url>
+Ограничения ввода — 8192 байта на ссылку, 2 МиБ на ответ подписки, до 256 узлов. Перенаправления, незашифрованные конфигурации, отключение проверки TLS, локальные и частные адреса узлов блокируются. Узел, отклонённый политикой, может отображаться как DEAD с пояснением. Имя сервера очищается от управляющих символов. Системный DNS видит запросы имён серверов и провайдера. Проверка выбирает один публичный IP каждого узла, предпочитая IPv4.
+
+Подписка обрабатывается в памяти. Скрытый ввод не очищает системный буфер обмена, память процесса или системные дампы. Вывод содержит названия узлов. На локальном компьютере не открывается порт SOCKS. Маршрут каждого HTTP-запроса задаётся тегом внутри единственного экземпляра Xray. Приложение не требует прав администратора.
+
+## Сборка и проверка
+
+[GitHub Actions](https://github.com/KOBRIjK/proxychecker/actions/workflows/build.yml) создаёт артефакт Windows x64 после тестов и проверки известных уязвимостей. В репозитории используется Go 1.27.5 и Xray-core [v26.12.22](https://github.com/XTLS/Xray-core/releases/tag/v26.12.22). Проверяйте хеш исполняемого файла по журналу соответствующего запуска. Это не цифровая подпись и не гарантия отсутствия уязвимостей.
+
+```powershell
+Get-FileHash .\ProxyChecker.exe -Algorithm SHA256
 ```
 
-Typical output:
+Для локальной сборки в PowerShell с установленным Go используйте
 
-```
-SERVER                TCP    PING     SPEED      STATUS
-🇫🇮 Helsinki@FastNet   40ms   313ms    207.0 Mbps  ALIVE
-🇩🇪 Berlin-2@FastNet   81ms   225ms    140.3 Mbps  ALIVE
-old-broken            -      -        -           DEAD (context deadline exceeded)
-```
-
-`TCP` is the pure network round-trip to the server; `PING` is time-to-first-byte of a full HTTPS request through the tunnel (~4–6 round trips plus Reality/TLS handshakes).
-
-### Flags
-
-| Flag | Default | Description |
-|---|---|---|
-| `-wave-size` | `25` | parallel availability checks |
-| `-speed-mb` | `15` | total speed test payload size, MiB; the first up to 1 MiB or 10% is warm-up and excluded from final Mbps |
-| `-timeout` | `8s` | per-check timeout (connect + headers) |
-| `-speed-provider` | `cloudflare` | `cloudflare` \| `speedtest` \| `url` |
-| `-speed-region` | | region filter: country code/name, city or sponsor substring |
-| `-speed-server` | | pin an exact speedtest server id |
-| `-speed-url` | | direct URL for the `url` provider (implies it) |
-
-### Speed providers
-
-```sh
-# default: Cloudflare (capped at 100 MiB per request, larger sizes are clamped)
-proxychecker -speed-mb 50 <sub-url>
-
-Cloudflare rejects request sizes between 10 and 20 MiB. For those sizes the provider requests a 20 MiB response while the checker still reads only the requested number of bytes.
-
-# Ookla/speedtest.net: pick servers by region, auto-select lowest TCP RTT
-proxychecker -speed-provider speedtest -speed-region PL <sub-url>
-
-# pin an exact server id from the list
-proxychecker -speed-provider speedtest -speed-server 46685 <sub-url>
-
-# measure against any direct URL
-proxychecker -speed-provider url -speed-url https://mirror.example.com/1GB.bin <sub-url>
+```powershell
+$env:CGO_ENABLED = "0"
+go mod verify
+go vet ./...
+go test -count=1 ./...
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./cmd/proxychecker
+go build -mod=readonly -trimpath -buildvcs=false -o ProxyChecker.exe ./cmd/proxychecker
 ```
 
-## Development
-
-```sh
-make build      # bin/proxychecker (version injected from git)
-make test       # unit + e2e tests
-make test-unit  # unit tests only
-make test-e2e   # real tunnel round-trip via embedded xray-core (client ↔ local VLESS server ↔ HTTP upstream)
-make lint       # go vet + gofmt check
-```
-
-Pushes to `master` run lint/tests and upload binaries for linux/darwin/windows (amd64/arm64) as workflow artifacts. Pushing a `v*` tag additionally publishes them as a GitHub Release.
-
-## How liveness is decided
-
-A node is **alive** only if an HTTP GET through its tunnel returns any 2xx within the timeout. A bare TCP connect is reported separately but never counts as availability — plenty of open ports belong to dead proxies.
+Остановитесь при ошибке любого шага. В upstream нет явно указанной лицензии. Этот форк не предоставляет новой лицензии на исходный код upstream.

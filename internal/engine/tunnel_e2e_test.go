@@ -48,7 +48,7 @@ func TestTunnelRoundTrip(t *testing.T) {
 		fmt.Fprint(w, "pong-through-tunnel")
 	}))
 	t.Cleanup(upstream.Close)
-	serverPort := startVlessServer(t, uuid)
+	serverPort := startVlessServer(t, uuid, upstream.Listener.Addr().(*net.TCPAddr).Port)
 	// Only the fixture can build plaintext loopback. Blackhole is the default
 	// to catch any regression in the forced outbound selection.
 	config := fmt.Sprintf(`{"log":{"loglevel":"none"},"outbounds":[
@@ -60,7 +60,7 @@ func TestTunnelRoundTrip(t *testing.T) {
 	require.NoError(t, err)
 	defer inst.Close()
 	require.NoError(t, inst.Start())
-	p := &Pool{core: inst, tags: map[int]string{0:"test"}}
+	p := &Pool{core: inst, tags: map[int]string{0: "test"}}
 	tunnel, _, err := p.Start(node.Node{})
 	require.NoError(t, err)
 	httpClient := &http.Client{
@@ -78,7 +78,7 @@ func TestTunnelRoundTrip(t *testing.T) {
 	assert.Equal(t, "pong-through-tunnel", string(body))
 }
 
-func startVlessServer(t *testing.T, uuid string) int {
+func startVlessServer(t *testing.T, uuid string, targetPort int) int {
 	t.Helper()
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
@@ -96,7 +96,16 @@ func startVlessServer(t *testing.T, uuid string) int {
 				"decryption": "none",
 			},
 		}},
-		"outbounds": []any{map[string]any{"protocol": "freedom"}},
+		"outbounds": []any{map[string]any{
+			"protocol": "freedom",
+			"settings": map[string]any{
+				// This fixture can reach only the local test HTTP endpoint.
+				"firewall": []any{
+					map[string]any{"action": "allow", "ip": []string{"127.0.0.1/32"}, "port": targetPort},
+					map[string]any{"action": "block"},
+				},
+			},
+		}},
 	}
 	b, err := json.Marshal(cfg)
 	require.NoError(t, err)

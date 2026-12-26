@@ -14,8 +14,8 @@ import (
 
 	"github.com/KOBRIjK/proxychecker/internal/engine"
 	"github.com/KOBRIjK/proxychecker/internal/node"
-	"github.com/KOBRIjK/proxychecker/internal/speed"
 	"github.com/KOBRIjK/proxychecker/internal/safe"
+	"github.com/KOBRIjK/proxychecker/internal/speed"
 )
 
 const (
@@ -451,7 +451,7 @@ func tunnelClient(t engine.Tunnel, headerTimeout, total time.Duration) (*http.Cl
 			MaxResponseHeaderBytes: 64 << 10, DisableCompression: true,
 		},
 		CheckRedirect: safe.NoRedirect,
-		Timeout: total,
+		Timeout:       total,
 	}
 	return client, func() { client.CloseIdleConnections() }, nil
 }

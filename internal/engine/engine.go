@@ -10,7 +10,7 @@ import (
 )
 
 type Tunnel struct {
-	Tag string
+	Tag         string
 	DialContext func(context.Context, string, string) (net.Conn, error)
 }
 

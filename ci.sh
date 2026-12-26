@@ -2,20 +2,21 @@
 set -euo pipefail
 export CGO_ENABLED=0 GOTOOLCHAIN=local
 go version
+export GOFLAGS="-trimpath"
 go mod download
 go mod verify
 go mod tidy -diff
-gofmt -w cmd internal
-echo 'BEGIN FORMAT'
-git diff -- cmd internal | gzip -n | base64
-echo 'END FORMAT'
+test -z "$(gofmt -l cmd internal)"
 go vet ./...
 go test -timeout 90s -count=1 -v ./...
-go install golang.org/x/vuln/cmd/govulncheck@v1.11.0
-export GOOS=windows GOARCH=amd64
-go vet ./...
-"$(go env GOPATH)/bin/govulncheck" -show verbose ./cmd/proxychecker
+go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -show verbose ./cmd/proxychecker
 mkdir -p dist
 go build -mod=readonly -trimpath -buildvcs=false -ldflags "-s -w -X main.version=0.3.0-win.${GITHUB_SHA:0:12}" -o dist/ProxyChecker.exe ./cmd/proxychecker
 go version -m dist/ProxyChecker.exe
+dist/ProxyChecker.exe -version
+# Smoke checks use synthetic data only. No credentials or external endpoints.
+if dist/ProxyChecker.exe 'https://example.com/do-not-print' > denied.log 2>&1; then exit 1; fi
+if grep -q 'do-not-print' denied.log; then exit 1; fi
+printf '%s\n' 'vless://test@127.0.0.1:443?security=tls#Local' | dist/ProxyChecker.exe -speed-mb 0 | grep -F 'DEAD'
+cp README.md dist/
 (cd dist && sha256sum ProxyChecker.exe | tee SHA256SUMS.txt)
